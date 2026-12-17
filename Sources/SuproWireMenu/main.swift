@@ -20,7 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Settings.register()
         NSApp.setActivationPolicy(.accessory)
-        let environment = SuproWireKit.Environment.current
+        // Apps started from Finder get a minimal PATH. Also look where Homebrew installs.
+        let environment = SuproWireKit.Environment(variables: ProcessInfo.processInfo.environment,
+                                                   extraSearchPaths: ["/opt/homebrew/bin", "/usr/local/bin"])
         state = AppState(wire: Wire(environment: environment), strings: Strings())
         status = StatusController(state: state)
         status.openSettings = { [weak self] in self?.showSettings() }

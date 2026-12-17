@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # The SuproWire client release used by the integration job.
+  SUPROWIRE_VERSION: 2.3.1
+
+jobs:
+  macos:
+    name: macOS build, test and bundle
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: swift --version
+      - name: Build
+        run: swift build
+      - name: Test
+        run: swift test
+      - name: Bundle
+        run: ./scripts/bundle.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SuproWire-macos
+          path: dist/SuproWire-*.zip
+          if-no-files-found: error
+
+  kit-linux:
+    name: Kit on Linux
+    runs-on: ubuntu-latest
+    container: swift:6.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev python3
+      - name: Test
+        run: swift test --filter SuproWireKitTests
+
+  integration:
+    name: Integration with SuproWire ${{ env.SUPROWIRE_VERSION }}
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the client
+        run: |
+          set -euo pipefail
+          base="https://github.com/supronivelo/suprowire/releases/download/v${SUPROWIRE_VERSION}"
+          archive="suprowire-${SUPROWIRE_VERSION}-aarch64-macos.tar.gz"
+          mkdir -p "$RUNNER_TEMP/suprowire"
+          cd "$RUNNER_TEMP/suprowire"
+          curl -fsSLO "$base/$archive"
+          curl -fsSLO "$base/SHA256SUMS"
+          grep " $archive\$" SHA256SUMS | shasum -a 256 -c -
+          tar -xzf "$archive"
+          echo "SUPROWIRE_BIN_DIR=$RUNNER_TEMP/suprowire/suprowire-${SUPROWIRE_VERSION}-aarch64-macos/bin" >> "$GITHUB_ENV"
+      - name: Integration tests
+        run: |
+          test -x "$SUPROWIRE_BIN_DIR/suprowire-server"
+          swift test --filter IntegrationTests 2>&1 | tee integration.log
+          # The tests skip when the binaries are missing. Here they must run.
+          ! grep -Eq "Test Case .* skipped" integration.log

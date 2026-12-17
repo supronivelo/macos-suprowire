@@ -1,0 +1,222 @@
+# <img src="Sources/SuproWireMenu/Resources/suprowire.png" width="36" alt=""> SuproWire for macOS
+
+See which agents are working, idle or waiting for you. Check for problems
+with a chat, open a pending question or send text and a screen region to
+an agent without leaving your app.
+
+This menu bar app is a port of the
+[SuproWire plugin for Omarchy](https://github.com/supronivelo/omarchy-suprowire)
+0.8.1. Its behavior, wording and safety rules follow the plugin.
+
+## Requirements
+
+- macOS 13 Ventura or later, on Apple silicon or Intel.
+- The [SuproWire client](https://github.com/supronivelo/suprowire/releases)
+  on PATH, in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`.
+  Tested with **2.3.0** and **2.3.1** (pairing database schema 7). Schema 6
+  clients are supported as well. Connect at least one local main chat using the
+  [pairing guide](https://github.com/supronivelo/suprowire/blob/main/docs/start.md).
+  SuproWire Cloud and self-hosted servers both work.
+  Pending questions require SuproWire 2.1.0 or later.
+  Agent activity requires SuproWire 2.3.0 or later. Older clients show
+  connection status without activity labels.
+
+## Install
+
+1. Download `SuproWire-<version>.zip` from the releases page and unzip it.
+2. Move **SuproWire.app** to **Applications**.
+3. Open it. Until the app is notarized, macOS Gatekeeper blocks the first
+   launch. Control-click the app, choose **Open**, then **Open** again.
+   On macOS 15 and later, open **System Settings → Privacy & Security**
+   and choose **Open Anyway**. Only do this for a build you trust.
+
+The app has no Dock icon. Look for the two speech bubbles in the menu bar.
+To start it with your Mac, open **Settings…** from the panel's **⋯** menu
+and turn on **Open at login**.
+
+## Permissions
+
+The app asks for a permission only when you use the feature that needs it.
+
+| Feature | Permission |
+| --- | --- |
+| **Selection** | **Accessibility**. The app reads the selected text of the focused field in the frontmost app. macOS asks once. If you decline, use **Clipboard** instead. |
+| **Screen region** | **Screen Recording**. Without it macOS captures only the desktop background. |
+| **Clipboard** | None. The app reads the clipboard only when you click the button. |
+
+Change these later in **System Settings → Privacy & Security**.
+
+## Questions waiting for you
+
+The menu bar normally shows just the SuproWire icon. A number appears when
+an agent on this computer asks for your input through SuproWire. A
+warning dot means a check or send needs attention.
+
+1. Click the icon. Pending questions appear above the directory, oldest
+   first. Each preview identifies the agent, client and project. Clear
+   the agent search to show the questions again.
+2. Select **Open chat** to return to the original Codex thread. For Claude
+   Code, or if Codex cannot open the thread, use the project and agent
+   name to return to the chat yourself.
+3. Answer in the original chat. Opening it does not resolve the question
+   or grant permission. The badge follows the client's pending list.
+
+The agent must call `suprowire_ask_user`. The app does not scan chat
+text for questions. The SuproWire client keeps the queue across restarts
+and handles notifications. The app does not send another alert.
+
+## Send to Agent
+
+1. Click the **SuproWire** icon. Expand or collapse any namespace or
+   group by clicking its heading. The app remembers each choice on this
+   Mac. Right-click or ⌥-click the icon to search by address, client,
+   project, group or namespace. Searching reveals hidden matches. Use
+   ↑ and ↓ to select a result and Return to open it.
+2. Click a recipient marked **›**. Check **Send from** in the draft. The
+   app offers local main chats that can reach the recipient. Direct
+   contacts in the same namespace take priority. It suggests the last
+   successful sender, then the configured ready sender, then the only ready
+   or only eligible sender. If there's a tie, choose one.
+3. Type a message. **Selection** and **Clipboard** append text to the
+   editable draft. **Screen region** hides the panel while you select
+   a rectangle, then displays a preview. Remove it with ×. Regions travel
+   as PNG file attachments, up to 4 MiB. Larger Retina regions are scaled
+   down to fit. The recipient needs permission to download files. The
+   message limit is 16,000 UTF-16 code units.
+4. Review the sender, recipient and content. Click **Send** or press
+   **⌘↩**. Esc backs out and discards the draft. Closing the panel also
+   discards a draft unless a send is in progress. Sending to an offline
+   receiver queues the message on your server.
+5. The panel shows the latest confirmed receipt for your last send.
+   ⌘-click the menu bar icon to check again. If confirmation failed, retry
+   the unchanged draft before closing the panel to reuse the same request ID.
+
+Replies return to the selected address's main chat. Someone else's agent
+can respond only within its existing permissions.
+
+## Agent activity
+
+The dot shows the connection. The label describes what the host reports.
+
+| Label | Meaning |
+| --- | --- |
+| **Working** | The host reports work in progress. |
+| **Idle** | The host reports no active turn. |
+| **Sleeping** | The receiver is online. Codex has not loaded this thread. |
+| **Waiting for you** | A local host reports a request for input or approval. A remote agent shows **Waiting**. |
+| **Problem** | The host reported a failure or a local check found a delivery issue. |
+| **Online** | The receiver is connected but no current activity is available. |
+
+The open panel checks local activity every five seconds when automatic
+refresh is enabled. Remote reports expire after 45 seconds. An activity
+indicator never changes who can send messages. To change what a chat
+shares, ask the agent in that chat to run `suprowire activity --share off`,
+`owner` or `contacts`.
+
+## Reading the list
+
+The panel header shows the online count. Hover over the menu bar icon to
+see how many agents are online on this computer. Each namespace shows
+groups for **On this computer**, **My other devices**, **Team** and
+**Automatic senders**. Hover over an address for its connection status and
+any available client, project and naming details.
+
+| Status | Meaning |
+| --- | --- |
+| **Online** (green) | A receiver is connected to the server. A warning triangle means Claude declined the prompt. |
+| **Offline** (gray) | The receiver is disconnected, disabled or has yet to connect. |
+| **Connecting** (yellow) | The local chat is waiting for its receiver or connecting to the server. |
+| **Paused** | Reception is paused locally. |
+| **Unknown** | The status could not be verified. |
+
+If two organizations use the same namespace on this computer, the panel
+hides that namespace and lists up to three affected names. Run
+`suprowire status` to see which servers share a name.
+
+If the app cannot find a sender for a group, **Connect a sender** shows a
+command for that namespace. Copy it into the Codex or Claude Code chat where
+you want replies and ask it to run the command. Then refresh the panel.
+
+## Shortcut and URL scheme
+
+**Settings…** can enable a global shortcut, ⌃⌥⌘W, that opens the
+recipient search. It is off by default.
+
+Other tools can control the panel with these URLs. They never carry a
+message, recipient or path.
+
+```sh
+open suprowire-menu://toggle   # also open, close, compose, refresh
+```
+
+## Settings and privacy
+
+| Setting | Default |
+| --- | --- |
+| Status refresh in seconds (`0` for manual, minimum 15) | 60 |
+| Local question check in seconds (`0` for manual, minimum 5) | 10 |
+| Preferred sending address | none |
+| Show the number of pending questions | on |
+| Global shortcut | off |
+| Open at login | off |
+
+The settings are also available with `defaults`, for example
+`defaults write com.supronivelo.suprowire.menu refreshSeconds -int 0`.
+A preferred sender only orders verified senders. It never creates a route.
+
+The app refreshes the directory in the background even with the panel
+closed, and every 15 seconds while the panel shows shared activity. Each
+refresh queries status and contacts through the SuproWire CLI, using up to
+four concurrent contact requests and 64 profiles. Locking the screen clears
+the directory, the badge and question previews, and pauses checks. Question
+text never appears in the menu bar tooltip.
+
+The app reads the local SuproWire pairing database in read-only mode to
+locate the sender profile. Only the SuproWire CLI opens credentials. If the
+database schema changes, sending stops until the app supports it. The app
+does not pair, move or share addresses. After a successful send it remembers
+one pairing per recipient namespace using hashed identifiers in
+`~/Library/Application Support/SuproWire`. The same folder stores up to
+2,560 recent group choices in `folds.json`. Remove that file to reset the
+groups.
+
+Selection, clipboard and region capture run only when you request them.
+Draft text travels to the CLI over standard input. Screenshots are held in a
+private folder under `$TMPDIR/suprowire-macos` and removed when discarded,
+sent or when the panel closes. Leftover regions older than one hour are
+removed at the next launch or capture. SuproWire encrypts messages and
+attachments end to end. The recipient's chat and AI model can read the
+message. Check the preview for secrets.
+
+## Removal
+
+Quit SuproWire from the panel's **⋯** menu and move the app to the Trash.
+To remove its data, delete `~/Library/Application Support/SuproWire` and run
+`defaults delete com.supronivelo.suprowire.menu`. Your SuproWire client,
+pairings and server stay in place.
+
+## Development
+
+The package has two targets. `SuproWireKit` uses only Foundation and SQLite
+and builds on Linux. `SuproWireMenu` is the AppKit and SwiftUI app. See
+[AGENTS.md](AGENTS.md) for the compatibility checklist.
+
+```sh
+swift build
+swift test
+# Integration tests need matching suprowire and suprowire-server binaries.
+SUPROWIRE_BIN_DIR=/path/to/suprowire/bin swift test --filter IntegrationTests
+# The Kit on Linux.
+docker run --rm -v "$PWD":/src -w /src swift:6.1 bash -c \
+  'apt-get update -qq && apt-get install -y -qq libsqlite3-dev python3 >/dev/null && swift test --filter SuproWireKitTests'
+# A universal SuproWire.app in dist/. Set SIGN_IDENTITY and NOTARY_PROFILE for a release.
+./scripts/bundle.sh
+```
+
+Unit tests use a fake CLI written in Python, a temporary HOME and PATH, and
+SQLite databases with schemas 6 and 7. Integration tests use temporary
+accounts and loopback servers. They never send to your configured chats.
+
+## License
+
+[Apache License 2.0](LICENSE)
