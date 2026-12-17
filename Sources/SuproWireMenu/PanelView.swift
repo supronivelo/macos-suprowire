@@ -36,6 +36,8 @@ struct PanelView: View {
         .padding(14)
         .frame(width: 405, alignment: .topLeading)
         .background(KeyCatcher(state: state))
+        // The panel hides its title bar. Do not reserve room for it.
+        .ignoresSafeArea()
     }
 
     private var listHeight: CGFloat {
