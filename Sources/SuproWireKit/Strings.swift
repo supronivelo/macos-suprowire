@@ -25,14 +25,27 @@ public final class Strings: @unchecked Sendable {
     }
 
     public static func catalog(_ language: String) -> [String: String] {
-        guard let url = Bundle.module.url(forResource: language, withExtension: "json", subdirectory: "i18n"),
-              let data = try? Data(contentsOf: url),
+        guard let url = resource(language), let data = try? Data(contentsOf: url),
               let object = (try? JSON.parse(data))?.object else { return [:] }
         var result: [String: String] = [:]
         for (key, value) in object.pairs {
             if let text = value.string { result[key] = text }
         }
         return result
+    }
+
+    /// An app bundle carries the catalogs in `Contents/Resources/i18n`. Look
+    /// there first, because SwiftPM's `Bundle.module` stops the process when
+    /// its resource bundle is not next to the executable.
+    static func resource(_ language: String) -> URL? {
+        if let url = Bundle.main.url(forResource: language, withExtension: "json", subdirectory: "i18n") {
+            return url
+        }
+        #if SWIFT_PACKAGE
+        return Bundle.module.url(forResource: language, withExtension: "json", subdirectory: "i18n")
+        #else
+        return nil
+        #endif
     }
 
     public var keys: Set<String> { Set(table.keys) }
