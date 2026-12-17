@@ -54,7 +54,7 @@ public final class Preferences: @unchecked Sendable {
         var template = Array((directory + "/.tmpXXXXXX").utf8CString)
         let fd = mkstemp(&template)
         guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
-        let tmp = String(cString: template)
+        let tmp = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
         let written = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
         close(fd)
         let renamed = written == data.count ? (renameHook ?? { rename($0, $1) })(tmp, path) : -1

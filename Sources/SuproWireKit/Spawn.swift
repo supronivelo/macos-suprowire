@@ -27,6 +27,13 @@ func spawn(_ path: String, _ args: [String], environment: [String: String], body
     let deadline = Date().timeIntervalSinceReferenceDate + timeout
     func left() -> Double { deadline - Date().timeIntervalSinceReferenceDate }
 
+    #if !canImport(Darwin)
+    // Glibc has no POSIX_SPAWN_CLOEXEC_DEFAULT. Keep pipe creation and spawn
+    // atomic so a concurrent directory worker never inherits these pipes.
+    spawnLock.lock()
+    var locked = true
+    defer { if locked { spawnLock.unlock() } }
+    #endif
     var input: [Int32] = [-1, -1]
     var output: [Int32] = [-1, -1]
     guard makePipe(&input), makePipe(&output) else {
@@ -71,6 +78,10 @@ func spawn(_ path: String, _ args: [String], environment: [String: String], body
     let spawned = posix_spawn(&pid, path, &actions, &attributes, argv, envp)
     close(input[0])
     close(output[1])
+    #if !canImport(Darwin)
+    spawnLock.unlock()
+    locked = false
+    #endif
     var stdinFD = input[1]
     let stdoutFD = output[0]
     defer {
@@ -143,13 +154,10 @@ func spawn(_ path: String, _ args: [String], environment: [String: String], body
     return (data, code, pending.count)
 }
 
+private let spawnLock = NSLock()
+
 private func makePipe(_ fds: inout [Int32]) -> Bool {
-    #if canImport(Darwin)
     guard pipe(&fds) == 0 else { return false }
     for fd in fds { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
     return true
-    #else
-    // Set close-on-exec atomically: directory workers spawn concurrently.
-    return pipe2(&fds, Int32(O_CLOEXEC)) == 0
-    #endif
 }

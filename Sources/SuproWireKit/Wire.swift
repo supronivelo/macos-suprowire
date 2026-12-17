@@ -701,6 +701,12 @@ public final class Wire: @unchecked Sendable {
     }
 }
 
+/// Hands a value to a worker thread whose access the caller serializes.
+private struct Unchecked<V>: @unchecked Sendable {
+    let value: V
+    init(_ value: V) { self.value = value }
+}
+
 private final class MapBox<R>: @unchecked Sendable {
     var results: [R?]
     var next = 0
@@ -712,6 +718,8 @@ private final class MapBox<R>: @unchecked Sendable {
 func boundedMap<T, R>(_ items: [T], workers: Int, _ body: @escaping (T) -> R) -> [R] {
     if items.isEmpty { return [] }
     let box = MapBox<R>(items.count)
+    let work = Unchecked(body)
+    let input = Unchecked(items)
     let group = DispatchGroup()
     let count = min(workers, items.count)
     for _ in 0..<count {
@@ -722,8 +730,8 @@ func boundedMap<T, R>(_ items: [T], workers: Int, _ body: @escaping (T) -> R) ->
                 let i = box.next
                 box.next += 1
                 box.lock.unlock()
-                if i >= items.count { break }
-                let value = body(items[i])
+                if i >= input.value.count { break }
+                let value = work.value(input.value[i])
                 box.lock.lock()
                 box.results[i] = value
                 box.lock.unlock()
