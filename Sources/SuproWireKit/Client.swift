@@ -39,6 +39,8 @@ public final class Client: @unchecked Sendable {
     public let environment: Environment
     /// Test seam that replaces the child process, like `patch.object(wire, "output")`.
     public var outputHook: Output?
+    /// Test seam that replaces `client()`, like `patch.object(wire, "client")`.
+    public var clientHook: (@Sendable (_ args: [String], _ body: [UInt8], _ timeout: Double) throws -> JSONObject)?
 
     public init(environment: Environment = .current) {
         self.environment = environment
@@ -76,6 +78,7 @@ public final class Client: @unchecked Sendable {
     }
 
     public func client(_ args: [String], body: [UInt8] = [], timeout: Double = 12) throws -> JSONObject {
+        if let clientHook { return try clientHook(args, body, timeout) }
         let data = try output(args, body: body, timeout: timeout)
         guard let object = (try? JSON.parse(data))?.object else { throw WireError("failed") }
         return object
