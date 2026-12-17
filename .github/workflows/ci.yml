@@ -44,7 +44,7 @@ jobs:
         run: swift test --filter SuproWireKitTests
 
   integration:
-    name: Integration with SuproWire ${{ env.SUPROWIRE_VERSION }}
+    name: Integration with the SuproWire client
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
