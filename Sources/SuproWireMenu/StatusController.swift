@@ -219,7 +219,8 @@ enum StatusImage {
             let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
             // The background is dark navy, the bubbles bright. Map the edge smoothly.
             let value = max(0, min(1, (luminance - 60) / 80)) * a
-            alpha[i] = UInt8(max(0, min(255, value)))
+            // In an image mask, 0 paints and 255 masks out.
+            alpha[i] = 255 - UInt8(max(0, min(255, value)))
         }
         guard let provider = CGDataProvider(data: Data(alpha) as CFData) else { return nil }
         return CGImage(maskWidth: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width,

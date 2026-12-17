@@ -1,6 +1,6 @@
+*.xcodeproj
+.DS_Store
 .build/
 .swiftpm/
 dist/
-*.xcodeproj
 xcuserdata/
-.DS_Store
