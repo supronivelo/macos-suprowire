@@ -40,7 +40,7 @@ struct SettingsView: View {
                 }
                 Toggle(t.t("settings.showCount"), isOn: $showCount)
                 Toggle(t.t("settings.hotkey"), isOn: $hotkey)
-                Toggle(t.t("settings.login"), isOn: SwiftUI.Binding(get: { login }, set: setLogin))
+                Toggle(t.t("settings.login"), isOn: SwiftUI.Binding(get: { login }, set: { setLogin($0) }))
                 if loginFailed {
                     Text(verbatim: t.t("settings.loginFailed")).font(.caption).foregroundStyle(.orange)
                 }

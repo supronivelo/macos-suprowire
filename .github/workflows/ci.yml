@@ -62,6 +62,7 @@ jobs:
           echo "SUPROWIRE_BIN_DIR=$RUNNER_TEMP/suprowire/suprowire-${SUPROWIRE_VERSION}-aarch64-macos/bin" >> "$GITHUB_ENV"
       - name: Integration tests
         run: |
+          set -o pipefail
           test -x "$SUPROWIRE_BIN_DIR/suprowire-server"
           swift test --filter IntegrationTests 2>&1 | tee integration.log
           # The tests skip when the binaries are missing. Here they must run.
