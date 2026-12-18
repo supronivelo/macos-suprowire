@@ -8,12 +8,17 @@ This menu bar app is a port of the
 [SuproWire plugin for Omarchy](https://github.com/supronivelo/omarchy-suprowire)
 0.8.1. Its behavior, wording and safety rules follow the plugin.
 
+<p align="center">
+  <img src="docs/agents.png" width="405" alt="The menu bar panel. Four of five agents are online. bob/crm/api is waiting for an answer, two agents are working and one is idle.">
+  <img src="docs/send.png" width="405" alt="Send to Agent with a draft from bob/crm/api to alice/crm/ios.">
+</p>
+
 ## Requirements
 
 - macOS 13 Ventura or later, on Apple silicon or Intel.
 - The [SuproWire client](https://github.com/supronivelo/suprowire/releases)
   on PATH, in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`.
-  Tested with **2.3.0** and **2.3.1** (pairing database schema 7). Schema 6
+  Tested with **2.3.0**, **2.3.1** and **2.4.0** (pairing database schema 7). Schema 6
   clients are supported as well. Connect at least one local main chat using the
   [pairing guide](https://github.com/supronivelo/suprowire/blob/main/docs/start.md).
   SuproWire Cloud and self-hosted servers both work.
