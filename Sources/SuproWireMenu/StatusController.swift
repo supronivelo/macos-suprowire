@@ -59,6 +59,8 @@ final class StatusController: NSObject, NSWindowDelegate {
         let view = PanelView(state: state, maxHeight: maxHeight(), showMenu: { [weak self] in self?.showMenu($0) })
         let controller = NSHostingController(rootView: view)
         controller.sizingOptions = [.preferredContentSize]
+        // The title bar is hidden. Without this, the preferred size keeps room for it below the content.
+        if #available(macOS 13.3, *) { controller.safeAreaRegions = [] }
         hosting = controller
         panel.contentViewController = controller
         state.onSnip = { [weak self] hiding in self?.snip(hiding) }

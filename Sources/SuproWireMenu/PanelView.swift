@@ -187,6 +187,8 @@ private struct ReceiptRow: View {
 
 private struct AttentionView: View {
     @ObservedObject var state: AppState
+    /// The height of the cards, so the list is only as tall as its content.
+    @State private var cardsHeight: CGFloat = 0
 
     var body: some View {
         let t = state.strings
@@ -207,8 +209,12 @@ private struct AttentionView: View {
                                 QuestionCard(state: state, question: question).id(question.id)
                             }
                         }
+                        .background(GeometryReader { proxy in
+                            Color.clear.preference(key: CardsHeight.self, value: proxy.size.height)
+                        })
                     }
-                    .frame(maxHeight: min(230, CGFloat(state.questions.count) * 110))
+                    .frame(height: min(230, cardsHeight))
+                    .onPreferenceChange(CardsHeight.self) { cardsHeight = $0 }
                     .onChange(of: state.manualId) { id in
                         if !id.isEmpty { withAnimation { proxy.scrollTo(id) } }
                     }
@@ -216,6 +222,16 @@ private struct AttentionView: View {
             }
         }
     }
+}
+
+private struct RowsHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct CardsHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 private struct QuestionCard: View {
@@ -276,6 +292,9 @@ private struct QuestionCard: View {
 private struct DirectoryView: View {
     @ObservedObject var state: AppState
     let listHeight: CGFloat
+    /// The measured height of the rows. Rows inside the visible height are
+    /// all laid out, so a short list ends with its last row.
+    @State private var rowsHeight: CGFloat = 0
 
     var body: some View {
         let t = state.strings
@@ -311,8 +330,12 @@ private struct DirectoryView: View {
                                     .id(index)
                             }
                         }
+                        .background(GeometryReader { proxy in
+                            Color.clear.preference(key: RowsHeight.self, value: proxy.size.height)
+                        })
                     }
-                    .frame(height: min(listHeight, estimatedHeight))
+                    .frame(height: min(listHeight, rowsHeight > 0 ? min(rowsHeight, estimatedHeight) : estimatedHeight))
+                    .onPreferenceChange(RowsHeight.self) { rowsHeight = $0 }
                     .onChange(of: state.currentIndex) { index in
                         if let index { proxy.scrollTo(index) }
                     }
