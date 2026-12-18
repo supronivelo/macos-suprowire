@@ -1,0 +1,105 @@
+name: Release
+
+# Push an annotated tag vX.Y.Z on main to publish a signed and notarized
+# release. The tag must match VERSION and its message becomes the notes.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Sign, notarize and publish
+    if: github.repository == 'supronivelo/macos-suprowire'
+    runs-on: macos-15
+    environment: macos-release
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      SIGN_IDENTITY: 'Developer ID Application: Supro Nivelo s.r.o. (A2A543D72R)'
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check the tag
+        run: |
+          set -euo pipefail
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          test "$(git cat-file -t "$TAG")" = tag || { echo "$TAG is not an annotated tag." >&2; exit 1; }
+          test "$TAG" = "v$(tr -d '[:space:]' < VERSION)" || { echo "$TAG does not match VERSION." >&2; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$TAG is not on main." >&2; exit 1; }
+          git tag -l --format='%(contents:body)' "$TAG" > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md" || git tag -l --format='%(contents)' "$TAG" > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md" || { echo "$TAG has no message for the release notes." >&2; exit 1; }
+
+      - name: Test
+        run: swift test
+
+      - name: Build, sign and notarize
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          for name in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            if [ -z "${!name}" ]; then echo "Missing secret: $name" >&2; exit 1; fi
+          done
+          umask 077
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          certificate="$RUNNER_TEMP/certificate.p12"
+          key="$RUNNER_TEMP/notary.p8"
+          cleanup() {
+            rm -f "$certificate" "$key"
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printenv MACOS_CERTIFICATE_P12_BASE64 | base64 --decode > "$certificate"
+          security import "$certificate" -k "$keychain" -f pkcs12 -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$certificate"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$keychain" | grep -F "\"$SIGN_IDENTITY\""
+
+          printenv APPLE_API_KEY_P8 > "$key"
+          xcrun notarytool store-credentials suprowire-ci --key "$key" --key-id "$APPLE_API_KEY_ID" \
+            --issuer "$APPLE_API_ISSUER" --keychain "$keychain"
+          rm -f "$key"
+          unset MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER password
+
+          SIGN_KEYCHAIN="$keychain" NOTARY_PROFILE=suprowire-ci NOTARY_KEYCHAIN="$keychain" ./scripts/bundle.sh
+          codesign -dv --verbose=2 dist/SuproWire.app 2>&1 | grep -Fx "TeamIdentifier=A2A543D72R"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          gh release create "$TAG" "dist/SuproWire-$version.zip" dist/SHA256SUMS \
+            --verify-tag --title "SuproWire for macOS $version" --notes-file "$RUNNER_TEMP/notes.md"
+          {
+            echo "## SuproWire for macOS $version"
+            echo
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

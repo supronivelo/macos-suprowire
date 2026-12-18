@@ -59,6 +59,9 @@ For every plugin or client release:
 7. Run the app against a real pairing only in read-only ways (open,
    refresh, search). Test sends with the fake CLI or a loopback server.
 8. Bump `VERSION` and update the differences listed below.
+9. After CI passes on `main`, push an annotated tag `vX.Y.Z` with the
+   release notes as its message. The release workflow signs, notarizes and
+   publishes it. Do not push a tag without the owner's approval.
 
 ## Differences from the plugin
 

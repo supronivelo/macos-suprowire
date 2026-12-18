@@ -226,6 +226,27 @@ Create the notary profile once with
 `xcrun notarytool store-credentials <profile> --apple-id <id> --team-id <team>`.
 It prompts for an app-specific password and keeps it in your keychain.
 
+### Releases
+
+The release workflow publishes signed and notarized builds. Bump `VERSION`,
+commit to `main`, then push an annotated tag. The tag message becomes the
+release notes.
+
+```sh
+git tag -a v0.8.2 -m "SuproWire for macOS 0.8.2" -m "What changed, for users."
+git push origin v0.8.2
+```
+
+The workflow checks that the tag matches `VERSION` and is on `main`. It runs
+the tests, signs with the Supro Nivelo Developer ID, notarizes, staples and
+checks Gatekeeper. Then it attaches the zip and `SHA256SUMS` to the release.
+The credentials are secrets of the `macos-release` environment, which only
+`v*` tags can use. To set them, export the Developer ID Application identity
+from Keychain Access as a `.p12`, create an App Store Connect API key with
+the Developer role, and run
+`scripts/set-release-secrets.sh <certificate.p12> <AuthKey_ID.p8> <issuer-id>`.
+The script checks both locally before it uploads them.
+
 Unit tests use a fake CLI written in Python, a temporary HOME and PATH, and
 SQLite databases with schemas 6 and 7. Integration tests use temporary
 accounts and loopback servers. They never send to your configured chats.

@@ -2,7 +2,9 @@
 # Build SuproWire.app as a universal binary and zip it into dist/.
 #
 #   SIGN_IDENTITY   codesign identity ("Developer ID Application: …"). Default: ad-hoc.
+#   SIGN_KEYCHAIN   keychain that holds SIGN_IDENTITY. Default: the search list.
 #   NOTARY_PROFILE  notarytool keychain profile. When set, the zip is notarized and stapled.
+#   NOTARY_KEYCHAIN keychain that holds NOTARY_PROFILE. Default: the login keychain.
 #   ARCHS           architectures to build. Default: "arm64 x86_64".
 set -euo pipefail
 
@@ -45,6 +47,7 @@ plutil -lint "$app/Contents/Info.plist" >/dev/null
 identity=${SIGN_IDENTITY:--}
 sign_flags=(--force --sign "$identity" --entitlements Packaging/SuproWire.entitlements)
 if [ "$identity" != "-" ]; then sign_flags+=(--options runtime --timestamp); fi
+if [ -n "${SIGN_KEYCHAIN:-}" ]; then sign_flags+=(--keychain "$SIGN_KEYCHAIN"); fi
 codesign "${sign_flags[@]}" "$app"
 codesign --verify --strict "$app"
 
@@ -55,11 +58,26 @@ if [ -n "${NOTARY_PROFILE:-}" ]; then
     echo "Notarization needs SIGN_IDENTITY (a Developer ID Application certificate)." >&2
     exit 1
   fi
-  xcrun notarytool submit "$zip" --keychain-profile "$NOTARY_PROFILE" --wait
+  notary_flags=(--keychain-profile "$NOTARY_PROFILE")
+  if [ -n "${NOTARY_KEYCHAIN:-}" ]; then notary_flags+=(--keychain "$NOTARY_KEYCHAIN"); fi
+  # notarytool exits 0 for a rejected submission, so check its status.
+  result=$(xcrun notarytool submit "$zip" "${notary_flags[@]}" --wait --output-format json)
+  echo "$result"
+  status=$(printf '%s' "$result" | plutil -extract status raw -o - -)
+  if [ "$status" != "Accepted" ]; then
+    id=$(printf '%s' "$result" | plutil -extract id raw -o - -)
+    xcrun notarytool log "$id" "${notary_flags[@]}" >&2 || true
+    echo "Notarization status: $status" >&2
+    exit 1
+  fi
   xcrun stapler staple "$app"
+  xcrun stapler validate "$app"
+  spctl --assess --type execute -vv "$app"
   rm -f "$zip"
   ditto -c -k --keepParent "$app" "$zip"
 fi
+
+(cd "$dist" && shasum -a 256 "$(basename "$zip")" > SHA256SUMS)
 
 lipo -info "$app/Contents/MacOS/SuproWire"
 echo "$zip"
