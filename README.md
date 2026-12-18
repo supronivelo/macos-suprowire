@@ -25,10 +25,16 @@ This menu bar app is a port of the
 
 1. Download `SuproWire-<version>.zip` from the releases page and unzip it.
 2. Move **SuproWire.app** to **Applications**.
-3. Open it. Until the app is notarized, macOS Gatekeeper blocks the first
-   launch. Control-click the app, choose **Open**, then **Open** again.
-   On macOS 15 and later, open **System Settings → Privacy & Security**
-   and choose **Open Anyway**. Only do this for a build you trust.
+3. Open it. Release builds are signed by Supro Nivelo s.r.o. (team
+   `A2A543D72R`) and notarized by Apple, so Gatekeeper opens them without a
+   warning. To check a download, run
+   `spctl -a -vv -t exec /Applications/SuproWire.app`.
+   It should report `source=Notarized Developer ID`.
+
+A build you make yourself with `scripts/bundle.sh` is signed ad hoc. macOS
+blocks its first launch. Control-click the app, choose **Open**, then
+**Open** again. On macOS 15 and later, open **System Settings → Privacy &
+Security** and choose **Open Anyway** instead.
 
 The app has no Dock icon. Look for the two speech bubbles in the menu bar.
 To start it with your Mac, open **Settings…** from the panel's **⋯** menu
@@ -209,9 +215,16 @@ SUPROWIRE_BIN_DIR=/path/to/suprowire/bin swift test --filter IntegrationTests
 # The Kit on Linux.
 docker run --rm -v "$PWD":/src -w /src swift:6.1 bash -c \
   'apt-get update -qq && apt-get install -y -qq libsqlite3-dev python3 >/dev/null && swift test --filter SuproWireKitTests'
-# A universal SuproWire.app in dist/. Set SIGN_IDENTITY and NOTARY_PROFILE for a release.
+# A universal SuproWire.app in dist/, signed ad hoc.
 ./scripts/bundle.sh
+# A release: sign with Developer ID, notarize and staple.
+SIGN_IDENTITY="Developer ID Application: <name> (<team>)" \
+  NOTARY_PROFILE=<notarytool keychain profile> ./scripts/bundle.sh
 ```
+
+Create the notary profile once with
+`xcrun notarytool store-credentials <profile> --apple-id <id> --team-id <team>`.
+It prompts for an app-specific password and keeps it in your keychain.
 
 Unit tests use a fake CLI written in Python, a temporary HOME and PATH, and
 SQLite databases with schemas 6 and 7. Integration tests use temporary
