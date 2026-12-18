@@ -16,7 +16,7 @@ Port changes from it; do not redesign them here.
 | `Sources/SuproWireMenu/PanelView.swift` | layout of the QML views |
 | `Tests/SuproWireKitTests/*` | `tests/test_wire.py`, `tests/model.mjs`, `tests/test_preferences.py`, `tests/integration.py` |
 
-Current base: plugin **0.8.1**, SuproWire client **2.3.1**.
+Current base: plugin **0.8.1**, SuproWire client **2.4.0**.
 
 ## Invariants
 
