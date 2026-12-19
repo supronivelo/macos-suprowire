@@ -24,6 +24,8 @@ final class AppState: ObservableObject {
     @Published var snipping = false
     @Published var pairing = ""
     @Published private(set) var locked = false
+    /// The next version of the app is starting. The panel stays closed.
+    var restarting = false
     @Published var focus: (target: FocusTarget, serial: Int) = (.search, 0)
 
     var overview: Bool { !composing && pairing.isEmpty }
@@ -88,6 +90,8 @@ final class AppState: ObservableObject {
     @Published private(set) var lastId = ""
     private var lastFrom = ""
     private var checks = 0
+    /// Keep the receipt of a recent send. The next version does not know it.
+    private var sentAt = Date.distantPast
     @Published private(set) var deliveryRunning = false
 
     /// Hides and shows the panel around a region capture.
@@ -131,6 +135,13 @@ final class AppState: ObservableObject {
     var period: Int { Settings.refreshSeconds }
     var attentionPeriod: Int { Settings.attentionSeconds }
     var busy: Bool { sendRunning || grabRunning || snipping }
+    /// A restart would lose nothing that the user has not seen or saved.
+    var idle: Bool {
+        free && !opened && !locked && !receiptWarning && !openRunning && !savingFolds && pendingFolds.isEmpty
+            && (receipt.isEmpty || abs(sentAt.timeIntervalSinceNow) > 3600)
+    }
+    /// No draft is open and nothing is being sent.
+    var free: Bool { !composing && !busy && !restarting }
     var recipientRow: AgentRow? { book.entries[recipient]?.row }
     var receiptError: Bool { receipt.hasPrefix("error.") }
     var receiptWarning: Bool { receiptError || receipt == "uncertain" }
@@ -166,7 +177,7 @@ final class AppState: ObservableObject {
     // MARK: Panel actions
 
     func open() {
-        if locked || opened { return }
+        if locked || opened || restarting { return }
         opened = true
         if !composing {
             resetDirectory()
@@ -535,6 +546,7 @@ final class AppState: ObservableObject {
             lastFrom = reference
             lastId = id
             receipt = "saved"
+            sentAt = Date()
             checks = 0
             clearDraft()
             if !locked {

@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import Combine
 import SuproWireKit
 import SwiftUI
 
@@ -7,6 +8,8 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var state: AppState!
     private var status: StatusController!
+    private var updater: Updater?
+    private var updates: Set<AnyCancellable> = []
     private var settingsWindow: NSWindow?
     private var hotkey: EventHotKeyRef?
     private var hotkeyHandler: EventHandlerRef?
@@ -24,8 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let environment = SuproWireKit.Environment(variables: ProcessInfo.processInfo.environment,
                                                    extraSearchPaths: ["/opt/homebrew/bin", "/usr/local/bin"])
         state = AppState(wire: Wire(environment: environment), strings: Strings())
-        status = StatusController(state: state)
+        updater = Updater(bundle: .main, wire: state.wire)
+        status = StatusController(state: state, updater: updater)
         status.openSettings = { [weak self] in self?.showSettings() }
+        if let updater { connect(updater) }
 
         // Leftover region captures are pruned when the next one starts. Also prune at launch.
         let captures = state.captures
@@ -48,6 +53,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateHotkey()
     }
 
+    private func connect(_ updater: Updater) {
+        updater.isFree = { [weak self] in self?.state.free ?? false }
+        updater.isIdle = { [weak self] in
+            guard let self else { return false }
+            return self.state.idle && self.settingsWindow?.isVisible != true
+        }
+        updater.onRestart = { [weak self] restarting in
+            guard let self else { return }
+            if restarting && self.state.opened { self.state.close() }
+            self.state.restarting = restarting
+        }
+        updater.isPaused = { [weak self] in self?.state.locked ?? true }
+        state.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, let updater = self.updater else { return }
+                let needed = self.state.problem == "schema"
+                if updater.needed != needed { updater.needed = needed }
+                updater.installWhenIdle()
+            }
+            .store(in: &updates)
+        state.$opened.dropFirst().removeDuplicates()
+            .sink { [weak self] opened in if !opened { self?.updater?.panelClosed() } }
+            .store(in: &updates)
+        updater.start()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         // Never leave a captured region behind.
         if !state.token.isEmpty { state.captures.discard(state.token) }
@@ -55,7 +87,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func screenLocked() { state.setLocked(true) }
     @objc private func screenUnlocked() { state.setLocked(false) }
-    @objc private func defaultsChanged() { updateHotkey() }
+    @objc private func defaultsChanged() {
+        updateHotkey()
+        updater?.settingsChanged()
+    }
+
+    /// An update may have waited for the settings. The window is still visible here.
+    @objc private func settingsClosed() {
+        DispatchQueue.main.async { [weak self] in self?.updater?.installWhenIdle() }
+    }
 
     // MARK: URL scheme
 
@@ -108,13 +148,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showSettings() {
         if settingsWindow == nil {
             let senders = state.agents.filter { $0.sender && !Model.senderKey($0).isEmpty }.map(\.agent)
-            let view = SettingsView(strings: state.strings, senders: senders)
+            let view = SettingsView(strings: state.strings, senders: senders, version: updater?.version.description ?? "")
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.title = state.strings.t("settings.title")
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
             window.center()
             settingsWindow = window
+            NotificationCenter.default.addObserver(self, selector: #selector(settingsClosed),
+                                                   name: NSWindow.willCloseNotification, object: window)
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)

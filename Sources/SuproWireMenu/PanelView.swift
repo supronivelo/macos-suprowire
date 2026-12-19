@@ -6,12 +6,14 @@ import SwiftUI
 /// shown with `Text(verbatim:)`, so it is never read as Markdown or a link.
 struct PanelView: View {
     @ObservedObject var state: AppState
+    var updater: Updater? = nil
     var maxHeight: CGFloat = 640
     var showMenu: (NSView?) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Header(state: state, showMenu: showMenu)
+            if let updater { AppUpdateRow(state: state, updater: updater) }
             if state.overview && state.outdated {
                 UpdateView(state: state)
             } else {
@@ -55,6 +57,7 @@ struct PanelView: View {
         var used: CGFloat = 90
         if state.hasAttentionContent && state.query.isEmpty { used += 250 }
         if !state.receipt.isEmpty { used += 30 }
+        if updater?.notice != nil { used += 80 }
         return min(570, max(100, maxHeight - used))
     }
 
@@ -194,6 +197,45 @@ private struct ReceiptRow: View {
 }
 
 // MARK: Update
+
+/// A new version of this app, or why it was not installed.
+private struct AppUpdateRow: View {
+    @ObservedObject var state: AppState
+    @ObservedObject var updater: Updater
+
+    var body: some View {
+        let t = state.strings
+        if let notice = updater.notice {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top) {
+                    Text(verbatim: t.t(notice.key, notice.version?.description ?? ""))
+                        .foregroundStyle(notice.warning ? Theme.warning : Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if notice.dismissible {
+                        ActionButton(title: "×", help: t.t("update.dismiss")) { updater.dismiss() }
+                    }
+                }
+                switch notice.action {
+                case .none:
+                    EmptyView()
+                case .check:
+                    ActionButton(title: t.t("update.check"), bordered: true) { updater.check(asked: true) }
+                case .install:
+                    ActionButton(title: t.t("update.install"), bordered: true) { updater.installNow() }
+                        .disabled(!state.free)
+                case .download(let page):
+                    ActionButton(title: t.t("update.download"), icon: "↗", bordered: true) {
+                        NSWorkspace.shared.open(page)
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.wireBlue.opacity(0.09)))
+        }
+    }
+}
 
 /// All that the panel shows with an older client.
 private struct UpdateView: View {

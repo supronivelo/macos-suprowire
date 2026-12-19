@@ -11,6 +11,7 @@ enum Settings {
             "defaultSender": "",
             "showCount": true,
             "hotkeyEnabled": false,
+            "automaticUpdates": true,
         ])
     }
 
@@ -21,4 +22,5 @@ enum Settings {
     static var defaultSender: String { defaults.string(forKey: "defaultSender") ?? "" }
     static var showCount: Bool { defaults.bool(forKey: "showCount") }
     static var hotkeyEnabled: Bool { defaults.bool(forKey: "hotkeyEnabled") }
+    static var automaticUpdates: Bool { defaults.bool(forKey: "automaticUpdates") }
 }

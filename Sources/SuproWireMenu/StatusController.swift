@@ -37,6 +37,7 @@ final class FloatingPanel: NSPanel {
 @MainActor
 final class StatusController: NSObject, NSWindowDelegate {
     let state: AppState
+    let updater: Updater?
     let item: NSStatusItem
     let panel = FloatingPanel()
     var openSettings: () -> Void = {}
@@ -44,8 +45,9 @@ final class StatusController: NSObject, NSWindowDelegate {
     private var cancellables: Set<AnyCancellable> = []
     private var lastImageKey = ""
 
-    init(state: AppState) {
+    init(state: AppState, updater: Updater? = nil) {
         self.state = state
+        self.updater = updater
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         if let button = item.button {
@@ -56,8 +58,7 @@ final class StatusController: NSObject, NSWindowDelegate {
         }
         panel.delegate = self
         panel.onBack = { [weak self] in self?.state.back() }
-        let view = PanelView(state: state, maxHeight: maxHeight(), showMenu: { [weak self] in self?.showMenu($0) })
-        let controller = NSHostingController(rootView: view)
+        let controller = NSHostingController(rootView: panelView())
         controller.sizingOptions = [.preferredContentSize]
         // The title bar is hidden. Without this, the preferred size keeps room for it below the content.
         if #available(macOS 13.3, *) { controller.safeAreaRegions = [] }
@@ -78,6 +79,10 @@ final class StatusController: NSObject, NSWindowDelegate {
             .sink { [weak self] _ in self?.position() }
             .store(in: &cancellables)
         update()
+    }
+
+    private func panelView() -> PanelView {
+        PanelView(state: state, updater: updater, maxHeight: maxHeight(), showMenu: { [weak self] in self?.showMenu($0) })
     }
 
     // MARK: Clicks
@@ -105,6 +110,20 @@ final class StatusController: NSObject, NSWindowDelegate {
                                   keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
+        if let updater {
+            let update: NSMenuItem
+            if let version = updater.ready {
+                update = NSMenuItem(title: state.strings.t("menu.install", version.description),
+                                    action: #selector(installChosen), keyEquivalent: "")
+                update.isEnabled = state.free
+            } else {
+                update = NSMenuItem(title: state.strings.t("menu.update"), action: #selector(updateChosen),
+                                    keyEquivalent: "")
+            }
+            update.target = self
+            menu.addItem(update)
+            menu.autoenablesItems = false
+        }
         menu.addItem(.separator())
         let quit = NSMenuItem(title: state.strings.t("menu.quit"), action: #selector(quitChosen), keyEquivalent: "q")
         quit.target = self
@@ -121,6 +140,9 @@ final class StatusController: NSObject, NSWindowDelegate {
         openSettings()
     }
 
+    @objc private func updateChosen() { updater?.check(asked: true) }
+    @objc private func installChosen() { updater?.installNow() }
+
     @objc private func quitChosen() { NSApp.terminate(nil) }
 
     // MARK: Panel
@@ -128,8 +150,7 @@ final class StatusController: NSObject, NSWindowDelegate {
     private func update() {
         let showing = state.opened && !state.snipping
         if showing && !panel.isVisible {
-            hosting?.rootView = PanelView(state: state, maxHeight: maxHeight(),
-                                          showMenu: { [weak self] in self?.showMenu($0) })
+            hosting?.rootView = panelView()
             position()
             panel.orderFrontRegardless()
             panel.makeKey()

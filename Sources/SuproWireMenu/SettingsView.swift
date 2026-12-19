@@ -7,11 +7,13 @@ import SwiftUI
 struct SettingsView: View {
     let strings: Strings
     let senders: [String]
+    let version: String
     @AppStorage("refreshSeconds") private var refresh = 60
     @AppStorage("attentionSeconds") private var attention = 10
     @AppStorage("defaultSender") private var sender = ""
     @AppStorage("showCount") private var showCount = true
     @AppStorage("hotkeyEnabled") private var hotkey = false
+    @AppStorage("automaticUpdates") private var updates = true
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var loginFailed = false
 
@@ -43,6 +45,13 @@ struct SettingsView: View {
                 Toggle(t.t("settings.login"), isOn: SwiftUI.Binding(get: { login }, set: { setLogin($0) }))
                 if loginFailed {
                     Text(verbatim: t.t("settings.loginFailed")).font(.caption).foregroundStyle(.orange)
+                }
+            }
+            if !version.isEmpty {
+                Section {
+                    Toggle(t.t("settings.updates"), isOn: $updates)
+                    Text(verbatim: t.t("settings.updatesHint")).font(.caption).foregroundStyle(.secondary)
+                    LabeledContent(t.t("settings.version")) { Text(verbatim: version) }
                 }
             }
         }
