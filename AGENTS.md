@@ -12,13 +12,11 @@ Port changes from it; do not redesign them here.
 | `Sources/SuproWireKit/Preferences.swift` | `preferences.py` |
 | `Sources/SuproWireKit/CaptureStore.swift`, `Sources/SuproWireMenu/Capture.swift` | `capture.py` |
 | `Sources/SuproWireKit/Resources/i18n/*.json` | `i18n/*.json` |
-| `Sources/SuproWireMenu/AppState.swift` | state of `BarWidget.qml`, `Attention.qml`, `Directory.qml`, `Composer.qml` |
+| `Sources/SuproWireMenu/AppState.swift` | state of `BarWidget.qml`, `Questions.qml`, `Directory.qml`, `Composer.qml` |
 | `Sources/SuproWireMenu/PanelView.swift` | layout of the QML views |
 | `Tests/SuproWireKitTests/*` | `tests/test_wire.py`, `tests/model.mjs`, `tests/test_preferences.py`, `tests/integration.py` |
 
-Current base: plugin **0.8.1** plus the SuproWire 3.0 interface, SuproWire
-client **3.0.0**. The plugin is moving to the same interface in parallel.
-Compare both before the next release.
+Current base: plugin **1.0.0** (`428095c`), SuproWire client **3.0.0**.
 
 ## Invariants
 
@@ -98,3 +96,5 @@ For every plugin or client release:
 - Settings live in a window and in `UserDefaults`. The app adds "show count",
   an optional fixed shortcut (⌃⌥⌘W) and launch at login.
 - Settings and Quit are in the panel's ⋯ menu.
+- The client icons are bundled Codicons files. The plugin takes them from the
+  Nerd Font of Omarchy, so it has no `NOTICE`.
