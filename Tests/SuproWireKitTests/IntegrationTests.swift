@@ -271,12 +271,12 @@ final class IntegrationTests: XCTestCase {
         let session = ["CLAUDE_CODE_SESSION_ID": uuid4()]
         try cli("review", ["connect"], extra: session)
         func review() throws -> StatusRow { try XCTUnwrap(try wire.status().agents.first { $0.agent == "alice/team/review" }) }
-        func waitFor(_ expected: Set<String>) throws -> StatusRow {
+        func waitFor(_ expected: Set<String>, settled: (StatusRow) -> Bool = { _ in true }) throws -> StatusRow {
             let deadline = Date().addingTimeInterval(10)
             while true {
                 let row = try review()
-                if expected.contains(row.state) || Date() >= deadline {
-                    XCTAssertTrue(expected.contains(row.state), "\(row)")
+                if (expected.contains(row.state) && settled(row)) || Date() >= deadline {
+                    XCTAssertTrue(expected.contains(row.state) && settled(row), "\(row)")
                     return row
                 }
                 Thread.sleep(forTimeInterval: 0.1)
@@ -289,8 +289,10 @@ final class IntegrationTests: XCTestCase {
         XCTAssertNotEqual(before.state, "ready")
         let receiver = try monitor(session)
         defer { if receiver.isRunning { receiver.terminate(); receiver.waitUntilExit() } }
-        let open = try waitFor(["ready", "online", "needs_action"])
-        XCTAssertEqual(open.nextStep.isEmpty, open.state == "ready")
+        // The server can see the new receiver a moment before this computer
+        // records it. Until then the row reads as online elsewhere, so wait
+        // for a row whose next step matches its state.
+        let open = try waitFor(["ready", "online", "needs_action"]) { $0.nextStep.isEmpty == ($0.state == "ready") }
         let pins = try wire.activity()
         XCTAssertTrue(Set(pins.keys).isSubset(of: Set(try wire.status().agents.filter(\.local).map(\.pin))), "\(pins)")
 
