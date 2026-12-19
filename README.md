@@ -130,9 +130,12 @@ shares, ask the agent in that chat to run `suprowire activity --share off`,
 
 The panel header shows the online count. Hover over the menu bar icon to
 see how many agents are online on this computer. Each workspace shows
-groups for **On this computer**, **My other computers** and **Team**. Hover
-over an address for its state, the client's advice and any available client,
-project and naming details.
+groups for **On this computer**, **My other computers** and **Team**. The
+line below an address shows whether the chat is Codex or Claude Code. It adds
+the project of a chat on this computer and the name of your other computer
+that runs a chat. Only you see that name. To change it, run
+`suprowire computer --name "Studio Mac"` on that computer. Hover over an
+address for its state, the client's advice and naming details.
 
 The states are the ones `suprowire status` reports.
 
@@ -143,7 +146,7 @@ The states are the ones `suprowire status` reports.
 | **Online** (green) | The computer of the address is connected. The server does not say whether the chat is open. |
 | **Offline** (gray) | The computer is not connected. Mail waits on the server. |
 | **Paused** (gray) | Reception is paused. Mail waits on the server. |
-| **Needs action** (red) | Mail cannot arrive until you fix something. The line below the address says what to do. |
+| **Needs action** (red) | Mail cannot arrive until you fix something. The panel says what to do below the address. |
 | **Unknown** | The server did not report the state of a contact. |
 
 If two organizations use the same workspace name on this computer, the panel

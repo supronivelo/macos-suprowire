@@ -34,13 +34,16 @@ public struct StatusRow: Equatable, Sendable {
     public var sender: Bool
     public var pin: String
     public var creationType: String?
+    /// The other computer that runs the owner's chat. Never set for a local chat.
+    public var computer: String?
 
     public init(agent: String, client: String = "unknown", state: String = "unknown",
                 nextStep: String = "", project: String = "", local: Bool = false,
-                sender: Bool = false, pin: String = "", creationType: String? = nil) {
+                sender: Bool = false, pin: String = "", creationType: String? = nil,
+                computer: String? = nil) {
         self.agent = agent; self.client = client; self.state = state; self.nextStep = nextStep
         self.project = project; self.local = local; self.sender = sender; self.pin = pin
-        self.creationType = creationType
+        self.creationType = creationType; self.computer = computer
     }
 
     var json: JSON {
@@ -50,6 +53,7 @@ public struct StatusRow: Equatable, Sendable {
             ("sender", .bool(sender)), ("pin", .string(pin)),
         ]
         if let creationType { pairs.append(("creation_type", .string(creationType))) }
+        if let computer { pairs.append(("computer", .string(computer))) }
         return .dict(pairs)
     }
 }
@@ -80,6 +84,27 @@ public struct DirectoryResult: Equatable, Sendable {
     public var folded: [String: Bool]?
     public var activities: [String: String]?
     public var validForMs: [String: Int]?
+    public var labels: [String: ContactLabel]?
+}
+
+/// Whether a contact is Codex or Claude. Only the owner's own remote
+/// addresses name their computer.
+public struct ContactLabel: Equatable, Sendable {
+    public var client: String?
+    public var computer: String?
+
+    public init(client: String? = nil, computer: String? = nil) {
+        self.client = client; self.computer = computer
+    }
+
+    var isEmpty: Bool { client == nil && computer == nil }
+
+    var json: JSON {
+        var pairs: [(String, JSON)] = []
+        if let client { pairs.append(("client", .string(client))) }
+        if let computer { pairs.append(("computer", .string(computer))) }
+        return .dict(pairs)
+    }
 }
 
 /// Insertion-ordered string-keyed map, like a Python dict.
@@ -110,11 +135,12 @@ struct Ordered<Value> {
     }
 }
 
-/// Verified contacts. Optional reports are not part of routing or presence.
+/// Verified contacts. Optional reports and labels are not part of routing or presence.
 public struct Contacts: Sendable {
     /// Contact → "online", "offline" or nil for an unknown status.
     var found = Ordered<String?>()
     var reports: [String: Shared] = [:]
+    var labels: [String: ContactLabel] = [:]
 
     public init() {}
 
@@ -268,6 +294,19 @@ public final class Wire: @unchecked Sendable {
         return nil
     }
 
+    /// The name of another computer, or nil if nothing readable is left.
+    static func computer(_ row: JSONObject) -> String? {
+        guard row["computer"]?.string != nil, let text = try? displayText(row["computer"]) else { return nil }
+        let name = PyText.prefix(text, 64)
+        return name.isEmpty ? nil : name
+    }
+
+    static func label(_ row: JSONObject, remote: Bool) -> ContactLabel {
+        let client = row["client"]?.string
+        return ContactLabel(client: client == "codex" || client == "claude" ? client : nil,
+                            computer: remote ? computer(row) : nil)
+    }
+
     // MARK: Status
 
     func snapshot(withOrigins: Bool, collectReports: Bool)
@@ -319,6 +358,8 @@ public final class Wire: @unchecked Sendable {
             if let origin = row["creation_type"]?.string, ["manual", "generated"].contains(origin) {
                 item.creationType = origin
             }
+            // Only the owner's chats on other computers name their computer.
+            if !local { item.computer = Wire.computer(row) }
             if !local, collectReports, let report = Wire.shared(row) { reports[agent] = report }
             agents.append(item)
         }
@@ -400,15 +441,18 @@ public final class Wire: @unchecked Sendable {
             // Older servers return only the address. Missing presence never blocks a send.
             let presence: String? = state == "online" || state == "offline" ? state : nil
             let report = shared(object)
+            let label = label(object, remote: remote)
             if result.found.contains(target!) {
                 // Keep one verified route. Conflicting observations are unknown,
                 // even if a third copy repeats the original state.
                 if result.found[target!]! != presence { result.found[target!] = .some(nil) }
                 if result.reports[target!] != report { result.reports[target!] = nil }
+                if result.labels[target!] != label { result.labels[target!] = nil }
                 continue
             }
             result.found[target!] = .some(presence)
             if let report { result.reports[target!] = report }
+            if !label.isEmpty { result.labels[target!] = label }
         }
         return result
     }
@@ -427,6 +471,7 @@ public final class Wire: @unchecked Sendable {
         var remote = Ordered<[String]>()
         var presence = Ordered<String>()
         var remembered = Ordered<String>()
+        var labels = Ordered<ContactLabel>()
         var partial = summary.unavailable != 0 || mains.values.contains { $0 == nil }
             || senders.count > directoryProfiles
         let initial = JSON.dict([
@@ -444,7 +489,7 @@ public final class Wire: @unchecked Sendable {
             return try? method(main, min(left, contactSeconds))
         }
 
-        func record(remoteTable: Bool, _ ref: String, _ found: Ordered<String?>, _ details: [String: Shared]) {
+        func record(remoteTable: Bool, _ ref: String, _ found: Ordered<String?>, _ source: Contacts) {
             // Charge for whole routes and only for newly reported statuses and preferences.
             let targets = found.keys
             var added = Ordered<String>()
@@ -470,7 +515,8 @@ public final class Wire: @unchecked Sendable {
             remaining -= size
             if remoteTable { remote[ref] = targets } else { routes[ref] = targets }
             for agent in added.keys {
-                if let detail = details[agent] { _ = reportOrder.setDefault(agent, detail) }
+                if let detail = source.reports[agent] { _ = reportOrder.setDefault(agent, detail) }
+                if let label = source.labels[agent] { _ = labels.setDefault(agent, label) }
             }
             for (k, v) in added.pairs { presence[k] = v }
             for (k, v) in saved.pairs { remembered[k] = v }
@@ -484,7 +530,7 @@ public final class Wire: @unchecked Sendable {
                 partial = true
                 continue
             }
-            record(remoteTable: false, main.agent + "@" + main.pin, found.found, found.reports)
+            record(remoteTable: false, main.agent + "@" + main.pin, found.found, found)
         }
 
         // The same recipient name can occur in two organizations, even when
@@ -552,7 +598,7 @@ public final class Wire: @unchecked Sendable {
                     && (otherUnknown.isEmpty || localSpaces.contains(.text(Address.namespace(agent)))) {
                     extra[agent] = .some(state)
                 }
-                if !extra.isEmpty { record(remoteTable: true, ref, extra, found.reports) }
+                if !extra.isEmpty { record(remoteTable: true, ref, extra, found) }
             }
         }
 
@@ -568,6 +614,12 @@ public final class Wire: @unchecked Sendable {
         if foldCost <= remaining {
             result.folded = folded
             remaining -= foldCost
+        }
+        // Labels only decorate listed contacts. Drop them all rather than some.
+        let labelCost = JSON.dict([("labels", .dict(labels.pairs.map { ($0.0, $0.1.json) }))]).compactLength
+        if !labels.isEmpty && labelCost <= remaining {
+            result.labels = labels.values
+            remaining -= labelCost
         }
         // Discount the entire lookup duration. Activity is disposable and must
         // never take space away from valid recipients, preferences or routes.

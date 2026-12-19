@@ -222,6 +222,45 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(Model.activity(old.entries[mac.agent]!.row), "unknown")
     }
 
+    func testContactsShowTheirClientAndOnlyOwnRemoteAddressesTheirComputer() {
+        let lab = "alice/lab/code"
+        let labels = [peer: ContactLabel(client: "claude", computer: "Bob's PC"),
+                      lab: ContactLabel(client: "codex", computer: "Studio\u{202e}<Mac>"),
+                      "bob/shop/absent": ContactLabel(client: "codex")]
+        let book = Model.directory([code], routes([ref(code): [peer]]), [peer: "online", lab: "offline"],
+                                   routes([ref(code): [lab]]), nil, labels)
+        XCTAssertEqual(book.entries[peer]!.row.client, "claude")
+        XCTAssertNil(book.entries[peer]!.row.computer)
+        XCTAssertEqual(book.entries[lab]!.row.client, "codex")
+        XCTAssertEqual(book.entries[lab]!.row.computer, "StudioMac")
+        // A label describes a contact. It can never create one.
+        XCTAssertNil(book.entries["bob/shop/absent"])
+        let odd = Model.directory([code], routes([ref(code): [peer]]), [peer: "online"], nil, nil,
+                                  [peer: ContactLabel(client: "<b>")])
+        XCTAssertNil(odd.entries[peer]!.row.client)
+        // The same address in status keeps its own row.
+        let known = Model.directory([code], routes([ref(code): [qa.agent]]), nil, nil, nil,
+                                    [code.agent: ContactLabel(client: "claude")])
+        XCTAssertNil(known.entries[code.agent]!.row.client)
+        // The whole path from the client's answer to the row.
+        let read = Model.readDirectory(DirectoryResult(
+            agents: [StatusRow(agent: code.agent, client: "codex", state: "ready", project: "shop", local: true,
+                               sender: true, pin: code.pin!),
+                     StatusRow(agent: "alice/shop/web", client: "claude", state: "online", computer: "Studio Mac")],
+            unavailable: 0, ambiguous: [], routes: [ref(code): [peer]], presence: [peer: "online"], remembered: [:],
+            partial: false, labels: labels))
+        XCTAssertEqual([code.agent, "alice/shop/web", peer].map { Model.detail(read.entries[$0]!.row) },
+                       ["Codex · shop", "Claude Code · Studio Mac", "Claude Code"])
+    }
+
+    func testTheDetailLineNamesOnlyWhatIsKnown() {
+        XCTAssertEqual(Model.detail(AgentRow(agent: peer)), "")
+        XCTAssertEqual(Model.detail(AgentRow(agent: peer, client: "unknown", project: "")), "")
+        XCTAssertEqual(Model.detail(AgentRow(agent: peer, client: "<b>", computer: "Studio Mac")), "Studio Mac")
+        XCTAssertEqual(Model.detail(AgentRow(agent: peer, client: "codex", computer: String(repeating: "x", count: 90))),
+                       "Codex · " + String(repeating: "x", count: 64))
+    }
+
     func testRemoteWaitingIsNeutralAndActivityDetailsStayLocal() {
         let sample = row(state: "online", activity: "waiting", reason: "approval")
         var localSample = sample

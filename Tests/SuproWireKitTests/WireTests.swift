@@ -303,6 +303,35 @@ final class WireTests: XCTestCase {
         XCTAssertEqual(Set(data.validForMs!.keys), ["bob/shop/qa"])
     }
 
+    func testContactsNameTheirClientAndOwnRemoteComputersOnly() throws {
+        let local: [String: Any] = ["agent": ME, "client": "codex", "project": "demo", "current": false, "state": "online"]
+        let contact: [String: Any] = ["agent": PEER, "state": "online", "client": "claude", "computer": "Bob's PC"]
+        let other: [String: Any] = ["agent": "bob/shop/qa", "state": "online", "client": "codex"]
+        let odd: [String: Any] = ["agent": "bob/shop/odd", "state": "online", "client": "<b>"]
+        let remote: [String: Any] = ["agent": TARGET, "state": "offline", "client": "codex", "computer": " Studio\n\u{202e}Mac "]
+        wire.binaryHook = {}
+        respond([overview([local]),
+                 with(IDENTITY, ["contacts": [contact, other, with(other, ["client": "claude"]), other, odd]]),
+                 with(REMOTE, ["contacts": [remote]])])
+        let data = try wire.directory()
+        XCTAssertFalse(data.partial)
+        XCTAssertEqual(data.labels, [PEER: ContactLabel(client: "claude"),
+                                     TARGET: ContactLabel(client: "codex", computer: "Studio Mac")])
+        XCTAssertFalse(String(describing: data).contains("Bob's PC"))
+        respond([overview([local]), IDENTITY, REMOTE])
+        XCTAssertNil(try wire.directory().labels)
+        // An unreadable name is left out. It never hides the contact.
+        for name in ["", " \n\u{202e}", 5, NSNull(), ["id": "x"]] as [Any] {
+            respond([overview([local]), IDENTITY, with(REMOTE, ["contacts": [with(remote, ["computer": name])]])])
+            let unnamed = try wire.directory()
+            XCTAssertEqual(unnamed.remote, [ref: [TARGET]])
+            XCTAssertEqual(unnamed.labels, [TARGET: ContactLabel(client: "codex")])
+        }
+        respond([overview([local]), IDENTITY,
+                 with(REMOTE, ["contacts": [with(remote, ["computer": String(repeating: "é", count: 80)])]])])
+        XCTAssertEqual(try wire.directory().labels?[TARGET]?.computer, String(repeating: "é", count: 64))
+    }
+
     func testDirectoryChecksPresenceScopeLifetimeAndExcludesPrivateDetails() throws {
         let remote: [String: Any] = ["agent": "alice/shop/mac", "state": "online", "client": "codex",
                                      "activity": "working", "activity_ttl": 33, "activity_reason": "private"]
@@ -329,8 +358,10 @@ final class WireTests: XCTestCase {
 
     func testStatusFiltering() throws {
         let local: [String: Any] = ["agent": ME, "state": "ready", "current": false, "next_step": "secret leftover",
-                                    "client": "codex", "project": "<img src=x>\u{202e}", "thread": "secret thread link"]
-        let remote: [String: Any] = ["agent": "alice/shop/review", "client": "claude", "state": "offline"]
+                                    "client": "codex", "project": "<img src=x>\u{202e}", "thread": "secret thread link",
+                                    "computer": "secret other computer"]
+        let remote: [String: Any] = ["agent": "alice/shop/review", "client": "claude", "state": "offline",
+                                     "computer": " Studio\n\u{202e}Mac "]
         try fake("print(\(py(dumps(overview([local, remote], ["unavailable_accounts": 1, "service_warning": "secret"])))))")
         let result = try wire.status()
         XCTAssertEqual(result.unavailable, 1)
@@ -339,6 +370,8 @@ final class WireTests: XCTestCase {
         XCTAssertEqual(here.project, "img src=x")
         XCTAssertEqual(here.pin, String(ref.split(separator: "@")[1]))
         XCTAssertFalse(there.local || there.sender)
+        XCTAssertEqual([there.client, there.computer], ["claude", "Studio Mac"])
+        XCTAssertNil(here.computer)
         XCTAssertFalse(String(describing: result).contains("secret"))
         XCTAssertFalse(String(describing: result).contains(root))
         XCTAssertEqual(db.userVersion(), 8)

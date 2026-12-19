@@ -19,21 +19,24 @@ public struct AgentRow: Equatable, Sendable {
     public var remote = false
     public var activity: String?
     public var activityReason: String?
+    /// The other computer that runs the owner's chat.
+    public var computer: String?
 
     public init(agent: String, client: String? = nil, state: String? = nil, nextStep: String? = nil,
                 project: String? = nil, local: Bool = false, sender: Bool = false, pin: String? = nil,
                 creationType: String? = nil, team: Bool = false, remote: Bool = false,
-                activity: String? = nil, activityReason: String? = nil) {
+                activity: String? = nil, activityReason: String? = nil, computer: String? = nil) {
         self.agent = agent; self.client = client; self.state = state; self.nextStep = nextStep
         self.project = project; self.local = local; self.sender = sender; self.pin = pin
         self.creationType = creationType; self.team = team; self.remote = remote
         self.activity = activity; self.activityReason = activityReason
+        self.computer = computer
     }
 
     public init(_ row: StatusRow) {
         self.init(agent: row.agent, client: row.client, state: row.state, nextStep: row.nextStep,
                   project: row.project, local: row.local, sender: row.sender, pin: row.pin,
-                  creationType: row.creationType)
+                  creationType: row.creationType, computer: row.computer)
     }
 }
 
@@ -108,8 +111,8 @@ public enum Model {
         return valid.prefix(3).joined(separator: ", ") + (valid.count > 3 ? ", …" : "")
     }
 
-    /// Strip control, bidirectional and markup characters, then keep 100 UTF-16 units.
-    public static func clean(_ value: String?) -> String {
+    /// Strip control, bidirectional and markup characters, then keep `limit` UTF-16 units.
+    public static func clean(_ value: String?, _ limit: Int = 100) -> String {
         guard let value else { return "" }
         let kept = value.unicodeScalars.filter { s in
             let v = s.value
@@ -120,11 +123,23 @@ public enum Model {
         var units = 0
         for s in kept {
             let width = s.value > 0xffff ? 2 : 1
-            if units + width > 100 { break }
+            if units + width > limit { break }
             units += width
             view.append(s)
         }
         return String(view)
+    }
+
+    /// "Codex" or "Claude Code", or an empty string for any other client.
+    public static func clientName(_ client: String?) -> String {
+        client == "codex" ? "Codex" : client == "claude" ? "Claude Code" : ""
+    }
+
+    /// What runs the chat and where: the client, the project on this computer
+    /// and the name of the owner's other computer.
+    public static func detail(_ row: AgentRow) -> String {
+        [clientName(row.client), clean(row.project), clean(row.computer, 64)]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     /// Mail reaches the chat at once.
@@ -273,7 +288,8 @@ public enum Model {
         guard let data else { return directory([]) }
         let agents = data.agents.filter { Address.valid($0.agent) }.map(AgentRow.init)
         return directory(agents, data.routes.mapValues { $0.map(Optional.some) },
-                         data.presence, data.remote?.mapValues { $0.map(Optional.some) }, data.activities)
+                         data.presence, data.remote?.mapValues { $0.map(Optional.some) }, data.activities,
+                         data.labels)
     }
 
     /// A direct contact can be another address of the same owner. Only compare
@@ -288,7 +304,8 @@ public enum Model {
     /// Presence describes an existing contact. It can never create a route.
     public static func directory(_ agents: [AgentRow], _ routes: [String: [String?]]? = nil,
                                  _ presence: [String: String]? = nil, _ remote: [String: [String?]]? = nil,
-                                 _ activities: [String: String]? = nil) -> Book {
+                                 _ activities: [String: String]? = nil,
+                                 _ labels: [String: ContactLabel]? = nil) -> Book {
         var groups: [Group] = []
         var byNamespace: [String: Group] = [:]
         var entries: [String: Entry] = [:]
@@ -333,10 +350,14 @@ public enum Model {
 
         func link(_ row: AgentRow, _ target: String, across: Bool) {
             let state = presence?[target]
+            // Whether a contact is Codex or Claude. Only own remote addresses name a computer.
+            let label = labels?[target]
+            let client = ["codex", "claude"].contains(label?.client) ? label?.client : nil
+            let computer = across ? clean(label?.computer, 64) : ""
             // Preserve the richer status of our own receiver when it is also a contact.
             let entry = entries[target] ?? add(AgentRow(
-                agent: target, state: state == "online" || state == "offline" ? state : "unknown",
-                team: !across, remote: across))
+                agent: target, client: client, state: state == "online" || state == "offline" ? state : "unknown",
+                team: !across, remote: across, computer: computer.isEmpty ? nil : computer))
             if across, let first = entry.sources.first, namespaceOf(first) == entry.ns { return }
             if !entry.sources.contains(row.agent) { entry.sources.append(row.agent) }
             byNamespace[entry.ns]!.reachable = true

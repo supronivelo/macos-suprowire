@@ -224,6 +224,7 @@ final class IntegrationTests: XCTestCase {
         let remote = ["SUPROWIRE_STATE_DIR": root + "/bob-state", "CLAUDE_CODE_SESSION_ID": uuid4()]
         try cli("bob", ["internal", "register", "remote", "--out", "remote", "--visibility", "shared"], extra: remote)
         try cli("remote", ["connect"], extra: remote)
+        try cli("remote", ["computer", "--name", "Bob private PC"], extra: remote)
 
         func waitFor(_ expected: String) throws {
             let deadline = Date().addingTimeInterval(10)
@@ -231,6 +232,7 @@ final class IntegrationTests: XCTestCase {
                 let listing = try wire.directory()
                 XCTAssertNil(listing.presence["bob/team/private"])
                 XCTAssertFalse(listing.agents.contains { $0.agent == "bob/team/remote" })
+                XCTAssertFalse(String(describing: listing).contains("Bob private PC"))
                 let actual = listing.presence["bob/team/remote"]
                 if actual == expected || Date() >= deadline {
                     XCTAssertEqual(actual, expected)
@@ -244,6 +246,8 @@ final class IntegrationTests: XCTestCase {
         let receiver = try monitor(remote)
         defer { if receiver.isRunning { receiver.terminate(); receiver.waitUntilExit() } }
         try waitFor("online")
+        // A teammate's contact shows its client, never its computer.
+        XCTAssertEqual(try wire.directory().labels, ["bob/team/remote": ContactLabel(client: "claude")])
         receiver.terminate()
         receiver.waitUntilExit()
         try waitFor("offline")
@@ -304,6 +308,7 @@ final class IntegrationTests: XCTestCase {
         try cli("owner", ["internal", "setup"], extra: lab)
         try cli("owner", ["internal", "register", "lab", "--out", "lab"], extra: lab)
         try cli("lab", ["connect"], extra: lab)
+        try cli("lab", ["computer", "--name", " Studio\nMac "], extra: lab)
         let receiver = try monitor(lab)
         defer { if receiver.isRunning { receiver.terminate(); receiver.waitUntilExit() } }
         let deadline = Date().addingTimeInterval(30)
@@ -319,6 +324,11 @@ final class IntegrationTests: XCTestCase {
         let row = try XCTUnwrap(found.agents.first { $0.agent == "alice/team/lab" })
         XCTAssertFalse(row.local || row.sender)
         XCTAssertEqual(row.state, "online")
+        // The owner also sees what runs the chat and where.
+        XCTAssertEqual([row.client, row.computer], ["claude", "Studio Mac"])
+        XCTAssertTrue(found.agents.filter(\.local).allSatisfy { $0.computer == nil })
+        let book = Model.readDirectory(found)
+        XCTAssertEqual(Model.detail(book.entries["alice/team/lab"]!.row), "Claude Code · Studio Mac")
     }
 
     func testThePairingCommandOfThePanelAddsASender() throws {

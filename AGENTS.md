@@ -36,6 +36,8 @@ Compare both before the next release.
 - The panel shows the five states of `suprowire status --json`. The client's
   `next_step` is on the row for `needs_action` and in the tooltip for the
   other states. Never derive another state.
+- Only the owner's chats on other computers name their computer. Never take
+  `computer` from a local row or a contact in the same workspace.
 - Activity from another computer needs an `activity_ttl` of 1 to 45 seconds.
   Drop it when that time is over.
 - The app never pairs, moves or shares addresses and never opens

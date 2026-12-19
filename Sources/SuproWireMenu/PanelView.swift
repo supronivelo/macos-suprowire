@@ -267,7 +267,7 @@ private struct QuestionCard: View {
 
     var body: some View {
         let t = state.strings
-        let clientName = question.client == "codex" ? "Codex" : "Claude Code"
+        let clientName = Model.clientName(question.client)
         VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(verbatim: question.agent)
@@ -381,8 +381,9 @@ private struct DirectoryView: View {
             case .person(let entry):
                 let row = Model.withActivity(entry.row, state.activityByPin, state.remoteUntil, state.activityClock)
                 let step = Model.nextStep(row)
-                if !step.isEmpty { return total + 33 + 14 * CGFloat(min(3, step.count / 45 + 1)) }
-                return total + 29 + (Model.showsActivity(row) && !Model.activityReason(row).isEmpty ? 17 : 0)
+                let base = total + 29 + (Model.detail(row).isEmpty ? 0 : 15)
+                if !step.isEmpty { return base + 4 + 14 * CGFloat(min(3, step.count / 45 + 1)) }
+                return base + (Model.showsActivity(row) && !Model.activityReason(row).isEmpty ? 17 : 0)
             }
         }
     }
@@ -475,6 +476,7 @@ private struct AgentRowView: View {
         let activity = Model.activity(row)
         let reason = Model.activityReason(row)
         let nextStep = Model.nextStep(row)
+        let detail = Model.detail(row)
         let reported = Model.showsActivity(row)
         let activityLabel = activity.isEmpty ? "" : t.t(Model.activityKey(row))
         let reasonLabel = reason.isEmpty ? "" : t.t("reason." + reason)
@@ -512,6 +514,16 @@ private struct AgentRowView: View {
                     .frame(width: 10)
             }
             .frame(minHeight: 29)
+            if !detail.isEmpty {
+                Text(verbatim: detail)
+                    .font(.caption)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.leading, 27)
+                    .padding(.top, -5)
+                    .padding(.bottom, 5)
+            }
             if reported && !reasonLabel.isEmpty {
                 Text(verbatim: reasonLabel)
                     .font(.caption)
@@ -540,7 +552,7 @@ private struct AgentRowView: View {
         .onTapGesture { if canPick { state.begin(entry.agent) } }
         .help(state.loading ? "" : tooltip(row, connection, diagnostic, activityDetail, canPick))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: [entry.agent, t.t(Model.statusLabel(row)), activityDetail,
+        .accessibilityLabel(Text(verbatim: [entry.agent, t.t(Model.statusLabel(row)), detail, activityDetail,
                                             diagnostic.isEmpty ? "" : t.t("state." + diagnostic), nextStep]
             .filter { !$0.isEmpty }.joined(separator: " · ")))
         .accessibilityAddTraits(canPick ? .isButton : .isStaticText)
@@ -550,8 +562,7 @@ private struct AgentRowView: View {
     private func tooltip(_ row: AgentRow, _ connection: String, _ diagnostic: String, _ activityDetail: String,
                          _ canPick: Bool) -> String {
         let t = state.strings
-        let client = row.client == "codex" ? "Codex" : row.client == "claude" ? "Claude Code" : ""
-        let detail = [client, Model.clean(row.project)].filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = Model.detail(row)
         var text = entry.agent + "\n"
             + t.t(entry.kind == "other" && Model.connected(row) ? "agent.elsewhere" : "agent." + entry.kind)
             + " · " + t.t(Model.statusLabel(row))
