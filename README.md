@@ -58,15 +58,15 @@ The app asks for a permission only when you use the feature that needs it.
 
 Change these later in **System Settings → Privacy & Security**.
 
-## Questions waiting for you
+## Questions
 
 The menu bar normally shows just the SuproWire icon. A number appears when
 an agent on this computer asks for your input through SuproWire. A
 warning dot means a check or send needs attention.
 
-1. Click the icon. Pending questions appear above the directory, oldest
-   first. Each preview identifies the agent, client and project. Clear
-   the agent search to show the questions again.
+1. Click the icon. Open questions appear under **Questions** above the
+   directory, oldest first. Each preview identifies the agent, client and
+   project. Clear the agent search to show the questions again.
 2. Select **Open chat** to return to the original Codex thread. For Claude
    Code, or if Codex cannot open the thread, use the project and agent
    name to return to the chat yourself.
@@ -98,8 +98,8 @@ and handles notifications. The app does not send another alert.
 4. Review the sender, recipient and content. Click **Send** or press
    **⌘↩**. Esc backs out and discards the draft. Closing the panel also
    discards a draft unless a send is in progress. The draft says when the
-   message will wait because the recipient is offline or paused or its chat
-   on this Mac is closed.
+   message will wait because the recipient is offline or paused, or can
+   wait because its chat on this Mac is closed.
 5. The panel shows the latest confirmed receipt for your last send.
    ⌘-click the menu bar icon to check again. If confirmation failed, retry
    the unchanged draft before closing the panel to reuse the same request ID.
@@ -134,15 +134,16 @@ see how many agents are online on this computer. Each workspace shows
 groups for **On this computer**, **My other computers** and **Team**. Your
 chats on another computer show the name of that computer below the address.
 Only you see it. To change it, run `suprowire computer --name "Studio Mac"`
-on that computer. Hover over an address for its state, the client's advice
-and any available client, project and naming details.
+on that computer. Hover over an address for its state, its visibility
+(**Shared** or **Private**), the client's advice and any available client,
+project and naming details.
 
 The states are the ones `suprowire status` reports.
 
 | State | Meaning |
 | --- | --- |
 | **Ready** (green) | Mail reaches the chat at once. |
-| **Online (chat closed)** (yellow) | This computer is connected but the chat is closed. Mail waits until it opens. |
+| **Online (chat closed)** (yellow) | This computer is connected but the chat is closed. SuproWire can open a closed Codex Desktop chat to answer. Other mail waits until the chat opens. |
 | **Online** (green) | The computer of the address is connected. The server does not say whether the chat is open. |
 | **Offline** (gray) | The computer is not connected. Mail waits on the server. |
 | **Paused** (gray) | Reception is paused. Mail waits on the server. |
@@ -156,7 +157,8 @@ hides that workspace and lists up to three affected names. Run
 If the app cannot find a sender for a group, **Connect a sender** shows a
 command for that workspace. Copy it into the Codex or Claude Code chat where
 you want replies, tell the agent a name for the new address and ask it to run
-the command. Then refresh the panel.
+the command. The chat gets a new Shared address in that workspace. Then
+refresh the panel.
 
 ## Shortcut and URL scheme
 

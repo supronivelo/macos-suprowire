@@ -13,6 +13,7 @@ public struct AgentRow: Equatable, Sendable {
     public var sender = false
     public var pin: String?
     public var creationType: String?
+    public var visibility: String?
     /// A contact reached through a verified route in the same workspace.
     public var team = false
     /// The owner's address in another workspace of the same organization.
@@ -25,18 +26,19 @@ public struct AgentRow: Equatable, Sendable {
     public init(agent: String, client: String? = nil, state: String? = nil, nextStep: String? = nil,
                 project: String? = nil, local: Bool = false, sender: Bool = false, pin: String? = nil,
                 creationType: String? = nil, team: Bool = false, remote: Bool = false,
-                activity: String? = nil, activityReason: String? = nil, computer: String? = nil) {
+                activity: String? = nil, activityReason: String? = nil, visibility: String? = nil,
+                computer: String? = nil) {
         self.agent = agent; self.client = client; self.state = state; self.nextStep = nextStep
         self.project = project; self.local = local; self.sender = sender; self.pin = pin
         self.creationType = creationType; self.team = team; self.remote = remote
         self.activity = activity; self.activityReason = activityReason
-        self.computer = computer
+        self.visibility = visibility; self.computer = computer
     }
 
     public init(_ row: StatusRow) {
         self.init(agent: row.agent, client: row.client, state: row.state, nextStep: row.nextStep,
                   project: row.project, local: row.local, sender: row.sender, pin: row.pin,
-                  creationType: row.creationType, computer: row.computer)
+                  creationType: row.creationType, visibility: row.visibility, computer: row.computer)
     }
 }
 
@@ -216,7 +218,7 @@ public enum Model {
     }
 
     /// The state label gives way to a useful activity report. An idle or sleeping
-    /// report says nothing new about a closed chat, whose mail waits.
+    /// report says nothing new about a closed chat.
     public static func showsActivity(_ row: AgentRow) -> Bool {
         let signal = activity(row)
         if signal.isEmpty || signal == "unknown" { return false }
@@ -238,13 +240,23 @@ public enum Model {
         return (row.team || row.remote) && status(row) == "unknown" ? "unavailable" : ""
     }
 
-    /// The list shows the client's advice for `needs_action` only. Other states
-    /// resolve without the user, so their advice stays in the tooltip.
+    /// The client's advice, for the tooltip and VoiceOver. Only status rows carry one.
     public static func nextStep(_ row: AgentRow) -> String {
-        row.state == "needs_action" ? row.nextStep ?? "" : ""
+        row.team || row.remote ? "" : clean(row.nextStep, 400)
     }
 
-    /// Why a message to this recipient will wait, or an empty key.
+    /// The list shows the advice for `needs_action` only. Other states resolve
+    /// without the user.
+    public static func listedStep(_ row: AgentRow) -> String {
+        row.state == "needs_action" ? nextStep(row) : ""
+    }
+
+    /// "shared", "private" or an empty string. Never another value from the client.
+    public static func visibility(_ row: AgentRow) -> String {
+        ["shared", "private"].contains(row.visibility) ? row.visibility! : ""
+    }
+
+    /// Why a message to this recipient will or can wait, or an empty key.
     public static func waitingKey(_ row: AgentRow?) -> String {
         guard let row else { return "" }
         if closed(row) { return "waiting.closed" }

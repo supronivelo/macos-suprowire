@@ -34,16 +34,18 @@ public struct StatusRow: Equatable, Sendable {
     public var sender: Bool
     public var pin: String
     public var creationType: String?
+    /// "shared" or "private".
+    public var visibility: String?
     /// The other computer that runs the owner's chat. Never set for a local chat.
     public var computer: String?
 
     public init(agent: String, client: String = "unknown", state: String = "unknown",
                 nextStep: String = "", project: String = "", local: Bool = false,
                 sender: Bool = false, pin: String = "", creationType: String? = nil,
-                computer: String? = nil) {
+                visibility: String? = nil, computer: String? = nil) {
         self.agent = agent; self.client = client; self.state = state; self.nextStep = nextStep
         self.project = project; self.local = local; self.sender = sender; self.pin = pin
-        self.creationType = creationType; self.computer = computer
+        self.creationType = creationType; self.visibility = visibility; self.computer = computer
     }
 
     var json: JSON {
@@ -53,6 +55,7 @@ public struct StatusRow: Equatable, Sendable {
             ("sender", .bool(sender)), ("pin", .string(pin)),
         ]
         if let creationType { pairs.append(("creation_type", .string(creationType))) }
+        if let visibility { pairs.append(("visibility", .string(visibility))) }
         if let computer { pairs.append(("computer", .string(computer))) }
         return .dict(pairs)
     }
@@ -184,7 +187,6 @@ public final class Wire: @unchecked Sendable {
     var contactsHook: ((Binding, Double) throws -> Contacts)?
     var remoteContactsHook: ((Binding, Double) throws -> (Contacts, Bool, Int))?
     var screenshotHook: ((String) throws -> String)?
-    var binaryHook: (() throws -> Void)?
 
     public init(client: Client, preferences: Preferences, captures: CaptureStore) {
         self.client = client
@@ -195,10 +197,6 @@ public final class Wire: @unchecked Sendable {
     public convenience init(environment: Environment = .current) {
         self.init(client: Client(environment: environment), preferences: Preferences(environment: environment),
                   captures: CaptureStore(environment: environment))
-    }
-
-    func checkBinary() throws {
-        if let binaryHook { try binaryHook() } else { _ = try client.binary() }
     }
 
     var databaseExists: Bool { FileManager.default.fileExists(atPath: environment.database) }
@@ -262,6 +260,7 @@ public final class Wire: @unchecked Sendable {
 
     /// Join local observations to the exact pairing, never just a display name.
     public func activity() throws -> [String: ActivityReport] {
+        try client.requireSupported()
         guard databaseExists else { return [:] }
         guard let rows = try client.client(["activity"], timeout: 3)["bindings"]?.array, rows.count <= maxRows else {
             throw WireError("failed")
@@ -312,7 +311,8 @@ public final class Wire: @unchecked Sendable {
     func snapshot(withOrigins: Bool, collectReports: Bool)
         throws -> (StatusSummary, [String: Binding?], Origins?, [String: Shared]) {
         if let snapshotHook { return try snapshotHook(withOrigins) }
-        try checkBinary()
+        // Without a ledger no command follows, so ask for the update here.
+        try client.requireSupported()
         guard databaseExists else { return (StatusSummary(agents: []), [:], withOrigins ? Origins() : nil, [:]) }
         let overview = try client.client(["status", "--json"])
         try require(overview["schema"] == .int(3), "schema")
@@ -344,7 +344,7 @@ public final class Wire: @unchecked Sendable {
             var state = row["state"]?.string ?? ""
             if !Wire.states.contains(state) { state = "unknown" }
             // The only free text from the CLI in the directory. Show it as plain text.
-            let step = state != "ready" && state != "unknown" && row.has("next_step")
+            let step = state != "ready" && state != "unknown" && row["next_step"]?.string != nil
                 ? PyText.prefix(try Wire.displayText(row["next_step"]), 400) : ""
             let rawProject = row["project"]?.string
             let local = rawProject != nil && row.has("current")
@@ -357,6 +357,9 @@ public final class Wire: @unchecked Sendable {
                                  local: local, sender: eligible, pin: eligible ? main!.pin : "")
             if let origin = row["creation_type"]?.string, ["manual", "generated"].contains(origin) {
                 item.creationType = origin
+            }
+            if let visibility = row["visibility"]?.string, ["private", "shared"].contains(visibility) {
+                item.visibility = visibility
             }
             // Only the owner's chats on other computers name their computer.
             if !local { item.computer = Wire.computer(row) }

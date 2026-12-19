@@ -146,6 +146,12 @@ final class StringsTests: XCTestCase {
                 for word in retired[lang]! { XCTAssertFalse(value.lowercased().contains(word), "\(lang) \(key): \(value)") }
             }
         }
+        XCTAssertEqual(Strings(language: "en").t("pending", "2"), "Questions · 2")
+        XCTAssertEqual(Strings(language: "cs").t("pending", "2"), "Otázky · 2")
+        // SuproWire 3.0 opens a closed Codex Desktop chat itself.
+        for lang in Strings.languages {
+            for key in ["waiting.closed", "state.closed"] { XCTAssertTrue(Strings.catalog(lang)[key]!.contains("Codex Desktop")) }
+        }
         XCTAssertEqual(Strings(language: "en").t("error.update_required"), "Update SuproWire to 3.0")
         XCTAssertEqual(Strings(language: "cs").t("error.update_required"), "Aktualizuj SuproWire na 3.0")
     }
@@ -220,6 +226,12 @@ final class PrimitiveTests: XCTestCase {
         XCTAssertEqual(check("suprowire 1.6.1"), false)
         XCTAssertEqual(check("suprowire 1.7.0-rc.1"), false)
         XCTAssertEqual(check("suprowire 2.1.0", (2, 1, 0)), true)
+        // A pre-release is older than its own release only.
+        for (version, supported) in [("3.0.0", true), ("3.0.1", true), ("3.1.0-beta.1", true), ("4.0.0-rc.1", true),
+                                     ("3.0.0-rc.1", false), ("2.99.99", false), ("2.4.2", false)] {
+            XCTAssertEqual(check("suprowire " + version, Client.minimumVersion), supported, version)
+        }
+        XCTAssertNil(check("suprowire 3.1.0-"))
         XCTAssertNil(check("unexpected"))
         XCTAssertNil(check("suprowire 1.7"))
         XCTAssertNil(check("suprowire 1.7.0 extra"))

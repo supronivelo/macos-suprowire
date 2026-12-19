@@ -27,6 +27,7 @@ targets.append(.executableTarget(
     resources: [.copy("Resources/suprowire.png"), .copy("Resources/icons")],
     linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("ServiceManagement")]
 ))
+targets.append(.testTarget(name: "SuproWireMenuTests", dependencies: ["SuproWireMenu", "SuproWireKit"]))
 #endif
 
 let package = Package(

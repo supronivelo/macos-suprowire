@@ -165,16 +165,16 @@ public final class Client: @unchecked Sendable {
                 rest = rest.dropFirst()
             }
         }
-        if !rest.isEmpty {
-            // A pre-release suffix is never treated as a supported release.
+        let prerelease = !rest.isEmpty
+        if prerelease {
             guard rest.first == 0x2d, (2...65).contains(rest.count),
                   rest.dropFirst().allSatisfy({
                       (0x30...0x39).contains($0) || (0x41...0x5a).contains($0)
                           || (0x61...0x7a).contains($0) || $0 == 0x2e || $0 == 0x2d
                   }) else { return nil }
-            return false
         }
         let have = (numbers[0], numbers[1], numbers[2])
-        return have >= minimum
+        // A pre-release precedes its release: 3.0.0-rc.1 is older than 3.0.0.
+        return have > minimum || (have == minimum && !prerelease)
     }
 }

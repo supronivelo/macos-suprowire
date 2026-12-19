@@ -131,6 +131,24 @@ final class WireTests: XCTestCase {
         }
     }
 
+    /// Without a ledger the app has nothing to read, but every answer still
+    /// agrees. Otherwise the panel switches between the update and the list.
+    func testAnOlderClientWithoutALedgerGetsOneAnswer() throws {
+        unlink(environment.database)
+        func answers() -> Set<String> {
+            [code { try wire.directory() }, code { try wire.status() }, code { try wire.activity() },
+             code { try wire.attention(details: false) }]
+        }
+        try fake(version: "print('suprowire 2.4.2')", "sys.exit('never reached')")
+        XCTAssertEqual(answers(), ["update_required"])
+        XCTAssertEqual(commands(), ["--version"])
+        try fake("print('{\"questions\":[]}')")
+        XCTAssertEqual(answers(), ["ok"])
+        XCTAssertEqual(commands(), ["--version", "questions list"])
+        unlink(root + "/suprowire")
+        XCTAssertEqual(answers(), ["missing"])
+    }
+
     func testAnUnreadableVersionStopsEveryCommand() throws {
         for answer in ["print('unexpected')", "sys.exit(1)", "print('suprowire 3')"] {
             try fake(version: answer, "sys.exit('never reached')")
@@ -293,7 +311,6 @@ final class WireTests: XCTestCase {
         respond([overview([local]),
                  with(IDENTITY, ["contacts": [peer, with(peer, ["activity": "idle"]), peer, other, other]]),
                  with(REMOTE, ["contacts": [remote, with(remote, ["state": "offline"]), remote]])])
-        wire.binaryHook = {}
         let data = try wire.directory()
         XCTAssertFalse(data.partial)
         XCTAssertEqual(data.routes, [ref: [PEER, "bob/shop/qa"]])
@@ -309,7 +326,6 @@ final class WireTests: XCTestCase {
         let other: [String: Any] = ["agent": "bob/shop/qa", "state": "online", "client": "codex"]
         let odd: [String: Any] = ["agent": "bob/shop/odd", "state": "online", "client": "<b>"]
         let remote: [String: Any] = ["agent": TARGET, "state": "offline", "client": "codex", "computer": " Studio\n\u{202e}Mac "]
-        wire.binaryHook = {}
         respond([overview([local]),
                  with(IDENTITY, ["contacts": [contact, other, with(other, ["client": "claude"]), other, odd]]),
                  with(REMOTE, ["contacts": [remote]])])
@@ -347,7 +363,6 @@ final class WireTests: XCTestCase {
         respond([overview([local, remote, undated]), with(IDENTITY, ["contacts": [peer] + hidden]),
                  with(REMOTE, ["contacts": [["agent": TARGET, "state": "online", "activity": "waiting",
                                              "activity_ttl": 20]]])])
-        wire.binaryHook = {}
         let data = try wire.directory()
         XCTAssertEqual(data.activities, ["alice/shop/mac": "working", PEER: "idle", TARGET: "waiting"])
         XCTAssertFalse(String(describing: data).contains("private"))
@@ -359,9 +374,9 @@ final class WireTests: XCTestCase {
     func testStatusFiltering() throws {
         let local: [String: Any] = ["agent": ME, "state": "ready", "current": false, "next_step": "secret leftover",
                                     "client": "codex", "project": "<img src=x>\u{202e}", "thread": "secret thread link",
-                                    "computer": "secret other computer"]
+                                    "visibility": "shared", "computer": "secret other computer"]
         let remote: [String: Any] = ["agent": "alice/shop/review", "client": "claude", "state": "offline",
-                                     "computer": " Studio\n\u{202e}Mac "]
+                                     "visibility": "Private", "computer": " Studio\n\u{202e}Mac "]
         try fake("print(\(py(dumps(overview([local, remote], ["unavailable_accounts": 1, "service_warning": "secret"])))))")
         let result = try wire.status()
         XCTAssertEqual(result.unavailable, 1)
@@ -372,6 +387,7 @@ final class WireTests: XCTestCase {
         XCTAssertFalse(there.local || there.sender)
         XCTAssertEqual([there.client, there.computer], ["claude", "Studio Mac"])
         XCTAssertNil(here.computer)
+        XCTAssertEqual([here.visibility, there.visibility], ["shared", nil])
         XCTAssertFalse(String(describing: result).contains("secret"))
         XCTAssertFalse(String(describing: result).contains(root))
         XCTAssertEqual(db.userVersion(), 8)
@@ -386,18 +402,20 @@ final class WireTests: XCTestCase {
              "state": $0.element, "next_step": advice]
         }
         _ = always(overview(rows))
-        wire.binaryHook = {}
         let agents = try wire.status().agents
         XCTAssertEqual(agents.map(\.state), known + Array(repeating: "unknown", count: 6))
         XCTAssertEqual(agents.filter { !$0.nextStep.isEmpty }.map(\.state), ["online", "offline", "paused", "needs_action"])
         let step = agents[4].nextStep
         XCTAssertTrue(step.hasPrefix("Open 'suprowire inbox --after 4' in the <b>paired</b> chat. xxx"), step)
         XCTAssertEqual(step.count, 400)
-        // Advice is optional, but never anything other than text.
+        // Advice is optional. Anything other than text is left out.
         _ = always(overview([["agent": ME, "state": "needs_action"]]))
         XCTAssertEqual(try wire.status().agents[0].nextStep, "")
-        _ = always(overview([["agent": ME, "state": "needs_action", "next_step": ["run": "sh"]]]))
-        XCTAssertEqual(code { try wire.status() }, "failed")
+        for step: Any in [["run": "sh"], ["not text"], 4, true, NSNull()] {
+            _ = always(overview([["agent": ME, "state": "needs_action", "next_step": step]]))
+            let row = try wire.status().agents[0]
+            XCTAssertEqual([row.state, row.nextStep], ["needs_action", ""])
+        }
     }
 
     @discardableResult
@@ -842,7 +860,6 @@ final class WireTests: XCTestCase {
         let row: [String: Any] = ["agent": ME, "current": false, "client": "codex", "project": "demo"]
         let contacts: [[String: Any]] = [["agent": TARGET, "state": "online"], ["agent": "alice/studio/second", "state": "unknown"],
                                          ["agent": "alice/studio/third"], ["agent": "alice/studio/fourth", "state": "<untrusted>"]]
-        wire.binaryHook = {}
         respond([overview([row]), IDENTITY, with(REMOTE, ["hidden": 1, "contacts": contacts])])
         let result = try wire.directory()
         XCTAssertTrue(result.partial)
@@ -861,7 +878,6 @@ final class WireTests: XCTestCase {
             (["contacts": [["agent": "alice/shop/other", "state": "online"]]], true),
         ]
         for (fields, partial) in cases {
-            wire.binaryHook = {}
             respond([overview([row]), IDENTITY, with(REMOTE, fields)])
             let result = try wire.directory()
             XCTAssertEqual(result.partial, partial, "\(fields)")
@@ -878,7 +894,6 @@ final class WireTests: XCTestCase {
             ["agent": $0.0, "current": false, "client": $0.1, "project": "demo"]
         }
         let native = "alice/shop/local"
-        wire.binaryHook = {}
         _ = always(overview(rows))
         wire.contactsHook = { main, _ in main.agent == ME ? Contacts([(native, nil)]) : Contacts() }
         wire.remoteContactsHook = { main, _ in
@@ -933,7 +948,6 @@ final class WireTests: XCTestCase {
         for i in 0..<maxRows { db.run("INSERT INTO accounts VALUES (?,?)", ["space\(i)", "https://two.test"]) }
         db.exec("COMMIT")
         let row: [String: Any] = ["agent": ME, "current": false, "client": "codex", "project": "demo"]
-        wire.binaryHook = {}
         respond([overview([row]), IDENTITY])
         let remotes = Calls()
         wire.remoteContactsHook = { main, _ in remotes.add([main.agent]); return (Contacts(), false, 0) }

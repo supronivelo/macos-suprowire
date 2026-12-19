@@ -9,7 +9,7 @@ enum FocusTarget: Equatable {
 }
 
 /// The panel and menu bar state. A port of `BarWidget.qml` together with the
-/// state of `Attention.qml`, `Directory.qml` and `Composer.qml`. Every result
+/// state of `Questions.qml`, `Directory.qml` and `Composer.qml`. Every result
 /// from a background job carries a session or epoch number, so a stale
 /// result is never applied.
 @MainActor

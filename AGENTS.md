@@ -15,8 +15,23 @@ Port changes from it; do not redesign them here.
 | `Sources/SuproWireMenu/AppState.swift` | state of `BarWidget.qml`, `Questions.qml`, `Directory.qml`, `Composer.qml` |
 | `Sources/SuproWireMenu/PanelView.swift` | layout of the QML views |
 | `Tests/SuproWireKitTests/*` | `tests/test_wire.py`, `tests/model.mjs`, `tests/test_preferences.py`, `tests/integration.py` |
+| `Tests/SuproWireMenuTests/*` | none, checks `AppState.swift` with a simulated CLI (macOS only) |
 
 Current base: plugin **1.0.0** (`428095c`), SuproWire client **3.0.0**.
+
+Both apps were compared for 1.0.0. Change these points in both:
+
+- As in the plugin: the version check comes before everything else, even
+  without a pairing database. Pre-releases after 3.0.0 are supported. The
+  tooltip shows Shared or Private. The heading is **Questions**. Screen
+  readers get the client's `next_step` for every local state. A `next_step`
+  that is not text is left out. `error.permission` has the same text.
+- The plugin follows this app after `428095c`: the label **Online (chat
+  closed)**, no **Idle** or **Sleeping** on a closed chat, the texts
+  `error.quota` and `pair`, and no group of automatic senders.
+- `setupSteps` mentions both the name and the Shared address. No text may say
+  that all mail for a closed chat waits. SuproWire 3.0 opens a closed Codex
+  Desktop chat to answer.
 
 ## Invariants
 
@@ -30,10 +45,13 @@ Current base: plugin **1.0.0** (`428095c`), SuproWire client **3.0.0**.
 - Closing the panel discards the draft unless a send is in flight. A refusal
   while the panel is closed keeps its localized receipt.
 - Every CLI call passes the version check in `Client.requireSupported`. An
-  older client is asked for `--version` and for nothing else.
+  older client is asked for `--version` and for nothing else. A request that
+  can end without a CLI call checks the version too. If one request succeeds
+  while another asks for the update, `AppState` switches between them without
+  a pause.
 - The panel shows the five states of `suprowire status --json`. The client's
-  `next_step` is on the row for `needs_action` and in the tooltip for the
-  other states. Never derive another state.
+  `next_step` is on the row for `needs_action` only. The tooltip and VoiceOver
+  have it for every local state. Never derive another state.
 - The icon shows the client in the color of the state. An unknown client has a
   dot. Only the name of another computer is below the address. The tooltip
   adds the client and project. VoiceOver reads the address, client, computer
@@ -96,5 +114,10 @@ For every plugin or client release:
 - Settings live in a window and in `UserDefaults`. The app adds "show count",
   an optional fixed shortcut (⌃⌥⌘W) and launch at login.
 - Settings and Quit are in the panel's ⋯ menu.
+- The draft has separate texts for an offline, a paused and a closed
+  recipient. The plugin has one text for offline and paused.
+- The update prompt adds an explanation and **Check again**.
+- The client version is read again only when the client may have changed. The
+  plugin reads it before every request.
 - The client icons are bundled Codicons files. The plugin takes them from the
   Nerd Font of Omarchy, so it has no `NOTICE`.

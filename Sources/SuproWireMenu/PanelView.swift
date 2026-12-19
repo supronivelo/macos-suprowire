@@ -380,7 +380,7 @@ private struct DirectoryView: View {
             case .connect: return total + 32
             case .person(let entry):
                 let row = Model.withActivity(entry.row, state.activityByPin, state.remoteUntil, state.activityClock)
-                let step = Model.nextStep(row)
+                let step = Model.listedStep(row)
                 let base = total + 29 + (Model.computer(row).isEmpty ? 0 : 15)
                 if !step.isEmpty { return base + 4 + 14 * CGFloat(min(3, step.count / 45 + 1)) }
                 return base + (Model.showsActivity(row) && !Model.activityReason(row).isEmpty ? 17 : 0)
@@ -461,7 +461,7 @@ private struct HeadingRow: View {
     }
 }
 
-private struct AgentRowView: View {
+struct AgentRowView: View {
     @ObservedObject var state: AppState
     let entry: Entry
     let highlighted: Bool
@@ -475,7 +475,7 @@ private struct AgentRowView: View {
         let diagnostic = Model.statusDetail(row)
         let activity = Model.activity(row)
         let reason = Model.activityReason(row)
-        let nextStep = Model.nextStep(row)
+        let listedStep = Model.listedStep(row)
         let computer = Model.computer(row)
         let reported = Model.showsActivity(row)
         let activityLabel = activity.isEmpty ? "" : t.t(Model.activityKey(row))
@@ -529,8 +529,8 @@ private struct AgentRowView: View {
                     .padding(.top, -3)
                     .padding(.bottom, 4)
             }
-            if !nextStep.isEmpty {
-                Text(verbatim: nextStep)
+            if !listedStep.isEmpty {
+                Text(verbatim: listedStep)
                     .font(.caption)
                     .foregroundStyle(Color.primary.opacity(0.87))
                     .lineLimit(3)
@@ -547,30 +547,31 @@ private struct AgentRowView: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { if canPick { state.begin(entry.agent) } }
-        .help(state.loading ? "" : tooltip(row, connection, diagnostic, activityDetail, canPick))
+        .help(state.loading ? "" : Self.tooltip(entry, row, diagnostic, activityDetail, t))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: [entry.agent, Model.clientName(row.client), computer,
                                             t.t(Model.statusLabel(row)), activityDetail,
-                                            diagnostic.isEmpty ? "" : t.t("state." + diagnostic), nextStep]
+                                            diagnostic.isEmpty ? "" : t.t("state." + diagnostic), Model.nextStep(row)]
             .filter { !$0.isEmpty }.joined(separator: " · ")))
         .accessibilityAddTraits(canPick ? .isButton : .isStaticText)
         .accessibilityAction { if canPick { state.begin(entry.agent) } }
     }
 
-    private func tooltip(_ row: AgentRow, _ connection: String, _ diagnostic: String, _ activityDetail: String,
-                         _ canPick: Bool) -> String {
-        let t = state.strings
-        let detail = Model.detail(row)
+    /// In the order of the plugin.
+    static func tooltip(_ entry: Entry, _ row: AgentRow, _ diagnostic: String, _ activityDetail: String,
+                        _ t: Strings) -> String {
+        let detail = Model.detail(row), visibility = Model.visibility(row), advice = Model.nextStep(row)
         var text = entry.agent + "\n"
             + t.t(entry.kind == "other" && Model.connected(row) ? "agent.elsewhere" : "agent." + entry.kind)
             + " · " + t.t(Model.statusLabel(row))
         if !activityDetail.isEmpty { text += "\n" + activityDetail }
         if row.remote { text += "\n" + t.t("otherWorkspace") }
+        if !visibility.isEmpty { text += "\n" + t.t("visibility." + visibility) }
         if !detail.isEmpty { text += "\n" + detail }
         if !diagnostic.isEmpty { text += "\n" + t.t("state." + diagnostic) }
-        if let advice = row.nextStep, !advice.isEmpty { text += "\n" + advice }
+        if !advice.isEmpty { text += "\n" + advice }
         if row.creationType == "generated" { text += "\n" + t.t("generatedName") }
-        if !canPick { text += "\n" + t.t("noRoute") }
+        if entry.sources.isEmpty { text += "\n" + t.t("noRoute") }
         return text
     }
 }

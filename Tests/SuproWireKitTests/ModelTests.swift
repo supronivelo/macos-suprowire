@@ -58,22 +58,43 @@ final class ModelTests: XCTestCase {
         }
     }
 
-    func testTheListShowsTheNextStepOnlyForNeedsAction() {
+    func testTheListShowsTheNextStepOnlyForNeedsActionAndVoiceOverForEveryLocalState() {
         for state in ["ready", "online", "offline", "paused", "needs_action", "unknown"] {
             var r = row(local: true, state: state)
-            XCTAssertEqual(Model.nextStep(r), "")
+            XCTAssertEqual([Model.nextStep(r), Model.listedStep(r)], ["", ""])
             r.nextStep = "Open this chat."
-            XCTAssertEqual(Model.nextStep(r), state == "needs_action" ? "Open this chat." : "")
+            XCTAssertEqual(Model.nextStep(r), "Open this chat.")
+            XCTAssertEqual(Model.listedStep(r), state == "needs_action" ? "Open this chat." : "")
         }
+        var contact = row(state: "online", team: true)
+        contact.nextStep = "Open this chat."
+        XCTAssertEqual(Model.nextStep(contact), "")
+        var untrusted = row(local: true, state: "needs_action")
+        untrusted.nextStep = "<b>x</b>\u{202e}\n"
+        XCTAssertEqual(Model.nextStep(untrusted), "bx/b")
+        untrusted.nextStep = String(repeating: "x", count: 500)
+        XCTAssertEqual(Model.nextStep(untrusted).count, 400)
         let book = Model.readDirectory(DirectoryResult(
             agents: [StatusRow(agent: code.agent, state: "needs_action", nextStep: "Open this chat.", local: true),
                      StatusRow(agent: qa.agent, state: "paused", nextStep: "Resume this chat.", local: true)],
             unavailable: 0, ambiguous: [], routes: [:], presence: [:], remembered: [:], partial: false))
-        XCTAssertEqual(Model.nextStep(book.entries[code.agent]!.row), "Open this chat.")
-        XCTAssertEqual(Model.nextStep(book.entries[qa.agent]!.row), "")
-        // The tooltip has the advice for every state.
-        XCTAssertEqual(book.entries[qa.agent]!.row.nextStep, "Resume this chat.")
+        XCTAssertEqual(Model.listedStep(book.entries[code.agent]!.row), "Open this chat.")
+        XCTAssertEqual(Model.listedStep(book.entries[qa.agent]!.row), "")
+        XCTAssertEqual(Model.nextStep(book.entries[qa.agent]!.row), "Resume this chat.")
         XCTAssertEqual([book.online, book.total], [0, 2])
+    }
+
+    func testOnlyAKnownVisibilityIsShown() {
+        let book = Model.readDirectory(DirectoryResult(
+            agents: [StatusRow(agent: code.agent, local: true, visibility: "shared"), StatusRow(agent: qa.agent, local: true)],
+            unavailable: 0, ambiguous: [], routes: [:], presence: [:], remembered: [:], partial: false))
+        XCTAssertEqual(Model.visibility(book.entries[code.agent]!.row), "shared")
+        XCTAssertEqual(Model.visibility(book.entries[qa.agent]!.row), "")
+        for (value, key) in [("private", "private"), ("Shared", ""), ("<b>", "")] {
+            XCTAssertEqual(Model.visibility(AgentRow(agent: peer, visibility: value)), key)
+        }
+        XCTAssertEqual(["en", "cs"].map { Strings(language: $0).t("visibility.shared") }, ["Shared", "Sdílená"])
+        XCTAssertEqual(["en", "cs"].map { Strings(language: $0).t("visibility.private") }, ["Private", "Soukromá"])
     }
 
     func testTheDraftExplainsWhyAMessageWaits() {
