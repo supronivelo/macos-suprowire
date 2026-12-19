@@ -131,8 +131,8 @@ shares, ask the agent in that chat to run `suprowire activity --share off`,
 The panel header shows the online count. Hover over the menu bar icon to
 see how many agents are online on this computer. Each workspace shows
 groups for **On this computer**, **My other computers** and **Team**. Hover
-over an address for its state and any available client, project and naming
-details.
+over an address for its state, the client's advice and any available client,
+project and naming details.
 
 The states are the ones `suprowire status` reports.
 

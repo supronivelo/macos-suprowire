@@ -6,7 +6,7 @@ public struct AgentRow: Equatable, Sendable {
     public var agent: String
     public var client: String?
     public var state: String?
-    /// What to do about `needs_action`. Untrusted text from the client.
+    /// The client's advice for its state. Untrusted text.
     public var nextStep: String?
     public var project: String?
     public var local = false
@@ -216,7 +216,8 @@ public enum Model {
         return (row.team || row.remote) && status(row) == "unknown" ? "unavailable" : ""
     }
 
-    /// The client's advice is shown with `needs_action` only.
+    /// The list shows the client's advice for `needs_action` only. Other states
+    /// resolve without the user, so their advice stays in the tooltip.
     public static func nextStep(_ row: AgentRow) -> String {
         row.state == "needs_action" ? row.nextStep ?? "" : ""
     }

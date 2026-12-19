@@ -58,7 +58,7 @@ final class ModelTests: XCTestCase {
         }
     }
 
-    func testTheNextStepIsShownOnlyForNeedsAction() {
+    func testTheListShowsTheNextStepOnlyForNeedsAction() {
         for state in ["ready", "online", "offline", "paused", "needs_action", "unknown"] {
             var r = row(local: true, state: state)
             XCTAssertEqual(Model.nextStep(r), "")
@@ -66,10 +66,14 @@ final class ModelTests: XCTestCase {
             XCTAssertEqual(Model.nextStep(r), state == "needs_action" ? "Open this chat." : "")
         }
         let book = Model.readDirectory(DirectoryResult(
-            agents: [StatusRow(agent: code.agent, state: "needs_action", nextStep: "Open this chat.", local: true)],
+            agents: [StatusRow(agent: code.agent, state: "needs_action", nextStep: "Open this chat.", local: true),
+                     StatusRow(agent: qa.agent, state: "paused", nextStep: "Resume this chat.", local: true)],
             unavailable: 0, ambiguous: [], routes: [:], presence: [:], remembered: [:], partial: false))
         XCTAssertEqual(Model.nextStep(book.entries[code.agent]!.row), "Open this chat.")
-        XCTAssertEqual([book.online, book.total], [0, 1])
+        XCTAssertEqual(Model.nextStep(book.entries[qa.agent]!.row), "")
+        // The tooltip has the advice for every state.
+        XCTAssertEqual(book.entries[qa.agent]!.row.nextStep, "Resume this chat.")
+        XCTAssertEqual([book.online, book.total], [0, 2])
     }
 
     func testTheDraftExplainsWhyAMessageWaits() {

@@ -559,7 +559,7 @@ private struct AgentRowView: View {
         if row.remote { text += "\n" + t.t("otherWorkspace") }
         if !detail.isEmpty { text += "\n" + detail }
         if !diagnostic.isEmpty { text += "\n" + t.t("state." + diagnostic) }
-        if !Model.nextStep(row).isEmpty { text += "\n" + Model.nextStep(row) }
+        if let advice = row.nextStep, !advice.isEmpty { text += "\n" + advice }
         if row.creationType == "generated" { text += "\n" + t.t("generatedName") }
         if !canPick { text += "\n" + t.t("noRoute") }
         return text

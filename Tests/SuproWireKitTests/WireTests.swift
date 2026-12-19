@@ -356,7 +356,7 @@ final class WireTests: XCTestCase {
         wire.binaryHook = {}
         let agents = try wire.status().agents
         XCTAssertEqual(agents.map(\.state), known + Array(repeating: "unknown", count: 6))
-        XCTAssertEqual(agents.filter { !$0.nextStep.isEmpty }.map(\.state), ["needs_action"])
+        XCTAssertEqual(agents.filter { !$0.nextStep.isEmpty }.map(\.state), ["online", "offline", "paused", "needs_action"])
         let step = agents[4].nextStep
         XCTAssertTrue(step.hasPrefix("Open 'suprowire inbox --after 4' in the <b>paired</b> chat. xxx"), step)
         XCTAssertEqual(step.count, 400)

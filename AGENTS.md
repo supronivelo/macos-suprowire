@@ -33,8 +33,11 @@ Compare both before the next release.
   while the panel is closed keeps its localized receipt.
 - Every CLI call passes the version check in `Client.requireSupported`. An
   older client is asked for `--version` and for nothing else.
-- The panel shows the five states of `suprowire status --json` and the
-  client's `next_step` for `needs_action`. Never derive another state.
+- The panel shows the five states of `suprowire status --json`. The client's
+  `next_step` is on the row for `needs_action` and in the tooltip for the
+  other states. Never derive another state.
+- Activity from another computer needs an `activity_ttl` of 1 to 45 seconds.
+  Drop it when that time is over.
 - The app never pairs, moves or shares addresses and never opens
   credentials. Only the CLI does. The pairing database is opened read-only
   with `trusted_schema=OFF`.

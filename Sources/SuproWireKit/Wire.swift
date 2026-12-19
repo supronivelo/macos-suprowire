@@ -27,7 +27,7 @@ public struct StatusRow: Equatable, Sendable {
     public var agent: String
     public var client: String
     public var state: String
-    /// What to do about `needs_action`, in the client's words. Empty otherwise.
+    /// The client's advice for a state other than ready. English only.
     public var nextStep: String
     public var project: String
     public var local: Bool
@@ -305,7 +305,7 @@ public final class Wire: @unchecked Sendable {
             var state = row["state"]?.string ?? ""
             if !Wire.states.contains(state) { state = "unknown" }
             // The only free text from the CLI in the directory. Show it as plain text.
-            let step = state == "needs_action" && row.has("next_step")
+            let step = state != "ready" && state != "unknown" && row.has("next_step")
                 ? PyText.prefix(try Wire.displayText(row["next_step"]), 400) : ""
             let rawProject = row["project"]?.string
             let local = rawProject != nil && row.has("current")

@@ -128,7 +128,7 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(main.client, "codex")
         // No receiver runs here, so the client says what to do.
         XCTAssertTrue(Wire.states.contains(main.state), main.state)
-        XCTAssertEqual(main.nextStep.isEmpty, main.state != "needs_action")
+        XCTAssertEqual(main.nextStep.isEmpty, main.state == "ready")
         let review = rows["alice/team/review"]!
         XCTAssertFalse(review.local || review.sender)
         XCTAssertEqual(review.state, "offline")
@@ -286,16 +286,39 @@ final class IntegrationTests: XCTestCase {
         let receiver = try monitor(session)
         defer { if receiver.isRunning { receiver.terminate(); receiver.waitUntilExit() } }
         let open = try waitFor(["ready", "online", "needs_action"])
-        XCTAssertEqual(open.nextStep.isEmpty, open.state != "needs_action")
+        XCTAssertEqual(open.nextStep.isEmpty, open.state == "ready")
         let pins = try wire.activity()
         XCTAssertTrue(Set(pins.keys).isSubset(of: Set(try wire.status().agents.filter(\.local).map(\.pin))), "\(pins)")
 
         let until = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))
         try cli("review", ["pause", "--until", until], extra: session)
-        XCTAssertEqual(try waitFor(["paused"]).nextStep, "")
+        XCTAssertTrue(try waitFor(["paused"]).nextStep.contains("suprowire resume"))
         XCTAssertEqual(try wire.directory().agents.first { $0.agent == "alice/team/review" }?.state, "paused")
         try cli("review", ["resume"], extra: session)
         _ = try waitFor([open.state])
+    }
+
+    func testActivityOfAnotherComputerComesWithItsLifetime() throws {
+        // The same owner's second computer.
+        let lab = ["SUPROWIRE_STATE_DIR": root + "/lab-state", "CLAUDE_CODE_SESSION_ID": uuid4()]
+        try cli("owner", ["internal", "setup"], extra: lab)
+        try cli("owner", ["internal", "register", "lab", "--out", "lab"], extra: lab)
+        try cli("lab", ["connect"], extra: lab)
+        let receiver = try monitor(lab)
+        defer { if receiver.isRunning { receiver.terminate(); receiver.waitUntilExit() } }
+        let deadline = Date().addingTimeInterval(30)
+        var found = try wire.directory()
+        while found.activities?["alice/team/lab"] == nil && Date() < deadline {
+            try execute(["suprowire", "internal", "desktop-activity", "working"], extra: lab)
+            Thread.sleep(forTimeInterval: 0.5)
+            found = try wire.directory()
+        }
+        XCTAssertEqual(found.activities?["alice/team/lab"], "working")
+        let lifetime = try XCTUnwrap(found.validForMs?["alice/team/lab"])
+        XCTAssertTrue((1...45_000).contains(lifetime), "\(lifetime)")
+        let row = try XCTUnwrap(found.agents.first { $0.agent == "alice/team/lab" })
+        XCTAssertFalse(row.local || row.sender)
+        XCTAssertEqual(row.state, "online")
     }
 
     func testThePairingCommandOfThePanelAddsASender() throws {
