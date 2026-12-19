@@ -488,12 +488,24 @@ final class ModelTests: XCTestCase {
             let contact = book.entries[peer]!.row
             XCTAssertEqual(Model.status(contact), expected)
             XCTAssertEqual(Model.statusDetail(contact), expected == "unknown" ? "unavailable" : "")
+            // A contact without a state says so, instead of looking offline.
+            XCTAssertEqual(Model.statusLabel(contact), "state." + expected)
+            XCTAssertFalse(Model.showsActivity(contact))
             XCTAssertEqual(book.choices, [peer])
             let counts = [expected == "online" ? 2 : 1, expected == "unknown" ? 1 : 2]
             XCTAssertEqual([book.online, book.total], counts)
             XCTAssertEqual([book.groups[0].online, book.groups[0].total], counts)
             XCTAssertEqual(book.groups[0].senders, 1)
         }
+    }
+
+    func testTheSixStateLabelsInBothLanguages() {
+        let states = Wire.states + ["unknown"]
+        let labels = states.map { Model.statusLabel(row(state: $0, team: true)) }
+        XCTAssertEqual(labels.map { Strings.catalog("en")[$0] },
+                       ["Ready", "Online", "Offline", "Paused", "Needs action", "Unknown"])
+        XCTAssertEqual(labels.map { Strings.catalog("cs")[$0] },
+                       ["Připraveno", "Online", "Offline", "Pozastaveno", "Vyžaduje zásah", "Neznámý"])
     }
 
     func testUnknownTeamStatusDoesNotReduceTheConnectedRatioOnOlderServers() {
