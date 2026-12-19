@@ -135,10 +135,10 @@ public enum Model {
         client == "codex" ? "Codex" : client == "claude" ? "Claude Code" : ""
     }
 
-    /// What runs the chat and where: the client, the project on this computer
-    /// and the name of the owner's other computer.
-    public static func detail(_ row: AgentRow) -> String {
-        [clientName(row.client), clean(row.project), clean(row.computer, 64)]
+    /// The line below an address: the client and the name of the owner's other
+    /// computer. The tooltip adds the project.
+    public static func detail(_ row: AgentRow, project: Bool = false) -> String {
+        [clientName(row.client), project ? clean(row.project) : "", clean(row.computer, 64)]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 

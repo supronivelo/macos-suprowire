@@ -562,7 +562,7 @@ private struct AgentRowView: View {
     private func tooltip(_ row: AgentRow, _ connection: String, _ diagnostic: String, _ activityDetail: String,
                          _ canPick: Bool) -> String {
         let t = state.strings
-        let detail = Model.detail(row)
+        let detail = Model.detail(row, project: true)
         var text = entry.agent + "\n"
             + t.t(entry.kind == "other" && Model.connected(row) ? "agent.elsewhere" : "agent." + entry.kind)
             + " · " + t.t(Model.statusLabel(row))

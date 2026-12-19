@@ -249,13 +249,21 @@ final class ModelTests: XCTestCase {
                      StatusRow(agent: "alice/shop/web", client: "claude", state: "online", computer: "Studio Mac")],
             unavailable: 0, ambiguous: [], routes: [ref(code): [peer]], presence: [peer: "online"], remembered: [:],
             partial: false, labels: labels))
-        XCTAssertEqual([code.agent, "alice/shop/web", peer].map { Model.detail(read.entries[$0]!.row) },
+        let rows = [code.agent, "alice/shop/web", peer].map { read.entries[$0]!.row }
+        XCTAssertEqual(rows.map { Model.detail($0) }, ["Codex", "Claude Code · Studio Mac", "Claude Code"])
+        XCTAssertEqual(rows.map { Model.detail($0, project: true) },
                        ["Codex · shop", "Claude Code · Studio Mac", "Claude Code"])
     }
 
     func testTheDetailLineNamesOnlyWhatIsKnown() {
         XCTAssertEqual(Model.detail(AgentRow(agent: peer)), "")
         XCTAssertEqual(Model.detail(AgentRow(agent: peer, client: "unknown", project: "")), "")
+        // Only the tooltip names the project, so it alone adds no line.
+        let unknown = AgentRow(agent: peer, client: "unknown", project: "<shop>")
+        XCTAssertEqual(Model.detail(unknown), "")
+        XCTAssertEqual(Model.detail(unknown, project: true), "shop")
+        XCTAssertEqual(Model.detail(AgentRow(agent: peer, client: "codex", project: "shop", computer: "Studio Mac"),
+                                    project: true), "Codex · shop · Studio Mac")
         XCTAssertEqual(Model.detail(AgentRow(agent: peer, client: "<b>", computer: "Studio Mac")), "Studio Mac")
         XCTAssertEqual(Model.detail(AgentRow(agent: peer, client: "codex", computer: String(repeating: "x", count: 90))),
                        "Codex · " + String(repeating: "x", count: 64))

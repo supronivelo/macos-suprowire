@@ -131,11 +131,11 @@ shares, ask the agent in that chat to run `suprowire activity --share off`,
 The panel header shows the online count. Hover over the menu bar icon to
 see how many agents are online on this computer. Each workspace shows
 groups for **On this computer**, **My other computers** and **Team**. The
-line below an address shows whether the chat is Codex or Claude Code. It adds
-the project of a chat on this computer and the name of your other computer
-that runs a chat. Only you see that name. To change it, run
-`suprowire computer --name "Studio Mac"` on that computer. Hover over an
-address for its state, the client's advice and naming details.
+line below an address shows whether the chat is Codex or Claude Code. Your
+chats on another computer also show the name of that computer. Only you see
+it. To change it, run `suprowire computer --name "Studio Mac"` on that
+computer. Hover over an address for its state, the client's advice and any
+available project and naming details.
 
 The states are the ones `suprowire status` reports.
 
