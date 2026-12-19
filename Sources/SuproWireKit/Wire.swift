@@ -314,7 +314,8 @@ public final class Wire: @unchecked Sendable {
         try client.requireSupported()
         guard databaseExists else { return (StatusSummary(agents: []), [:], withOrigins ? Origins() : nil, [:]) }
         let overview = try client.client(["status", "--json"])
-        try require(overview["schema"] == .int(3), "schema")
+        let readable = overview["schema"]?.int.map(Compatibility.current.statusSchemas.contains) ?? false
+        try require(readable, "schema")
         let unavailableValue = overview["unavailable_accounts"] ?? .int(0)
         guard let unavailable = unavailableValue.int, (0...Int64(maxRows)).contains(unavailable) else {
             throw WireError("failed")

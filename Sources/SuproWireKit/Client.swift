@@ -19,6 +19,22 @@ public struct WireError: Error, Equatable, CustomStringConvertible, Sendable {
     }
 }
 
+/// The answer of `suprowire --version`.
+public struct ClientVersion: Equatable, Sendable {
+    public let release: AppVersion
+    public let prerelease: Bool
+
+    public init(_ release: AppVersion, prerelease: Bool = false) {
+        self.release = release
+        self.prerelease = prerelease
+    }
+
+    /// A pre-release precedes its release: 3.0.0-rc.1 is older than 3.0.0.
+    public func atLeast(_ minimum: AppVersion) -> Bool {
+        release > minimum || (release == minimum && !prerelease)
+    }
+}
+
 @inline(__always)
 func require(_ condition: Bool, _ code: String = "failed") throws {
     if !condition { throw WireError(code) }
@@ -36,7 +52,7 @@ public let desktopRejections: [Int32: String] = [
 public final class Client: @unchecked Sendable {
     /// The first release with the interface this app reads. An older client is
     /// asked for its version and for nothing else.
-    public static let minimumVersion = (3, 0, 0)
+    public static let minimumVersion = Compatibility.current.minimumClient
 
     public typealias Output = @Sendable (_ args: [String], _ body: [UInt8], _ timeout: Double) throws -> Data
 
@@ -124,22 +140,26 @@ public final class Client: @unchecked Sendable {
             if known.supported { return }
             throw WireError("update_required")
         }
-        let version: Data
-        do {
-            version = try run(["--version"], timeout: 3)
-        } catch let error as WireError where error.code == "missing" {
-            throw error
-        } catch {
-            throw WireError("version_check")
-        }
-        guard let supported = Client.versionAtLeast(version, Client.minimumVersion) else {
-            throw WireError("version_check")
-        }
+        let supported = try version().atLeast(Client.minimumVersion)
         gate.lock()
         // An answer read before `forgetVersion` counts for this request only.
         if round == forgotten { checked = Checked(binary: binary, supported: supported, at: now) }
         gate.unlock()
         try require(supported, "update_required")
+    }
+
+    /// Asks for the version and nothing else, so any client can answer.
+    func version() throws -> ClientVersion {
+        let answer: Data
+        do {
+            answer = try run(["--version"], timeout: 3)
+        } catch let error as WireError where error.code == "missing" {
+            throw error
+        } catch {
+            throw WireError("version_check")
+        }
+        guard let version = Client.parseVersion(answer) else { throw WireError("version_check") }
+        return version
     }
 
     /// Read the version again before the next command. Never waits for a check.
@@ -157,7 +177,11 @@ public final class Client: @unchecked Sendable {
         return "\(exe)|\(info.st_dev)|\(info.st_ino)|\(info.st_size)|\(ctimeNanoseconds(info))"
     }
 
-    static func versionAtLeast(_ data: Data, _ minimum: (Int, Int, Int)) -> Bool? {
+    static func versionAtLeast(_ data: Data, _ minimum: AppVersion) -> Bool? {
+        parseVersion(data)?.atLeast(minimum)
+    }
+
+    static func parseVersion(_ data: Data) -> ClientVersion? {
         var bytes = Array(data)
         let space: Set<UInt8> = [0x20, 0x09, 0x0a, 0x0d, 0x0b, 0x0c]
         while let f = bytes.first, space.contains(f) { bytes.removeFirst() }
@@ -184,8 +208,6 @@ public final class Client: @unchecked Sendable {
                           || (0x61...0x7a).contains($0) || $0 == 0x2e || $0 == 0x2d
                   }) else { return nil }
         }
-        let have = (numbers[0], numbers[1], numbers[2])
-        // A pre-release precedes its release: 3.0.0-rc.1 is older than 3.0.0.
-        return have > minimum || (have == minimum && !prerelease)
+        return ClientVersion(AppVersion(numbers[0], numbers[1], numbers[2]), prerelease: prerelease)
     }
 }

@@ -50,8 +50,10 @@ public enum SHA256 {
         return h.flatMap { v in (0..<4).map { UInt8(truncatingIfNeeded: v >> UInt32(24 - $0 * 8)) } }
     }
 
-    public static func hex(_ text: String) -> String {
-        digest(Array(text.utf8)).map { b in
+    public static func hex(_ text: String) -> String { hex(Array(text.utf8)) }
+
+    public static func hex(_ data: [UInt8]) -> String {
+        digest(data).map { b in
             let s = String(b, radix: 16)
             return s.count == 1 ? "0" + s : s
         }.joined()

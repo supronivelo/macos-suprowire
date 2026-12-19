@@ -219,13 +219,13 @@ final class PrimitiveTests: XCTestCase {
     }
 
     func testVersionProbe() {
-        func check(_ text: String, _ minimum: (Int, Int, Int) = (1, 7, 0)) -> Bool? {
+        func check(_ text: String, _ minimum: AppVersion = AppVersion(1, 7, 0)) -> Bool? {
             Client.versionAtLeast(Data(text.utf8), minimum)
         }
         XCTAssertEqual(check("suprowire 1.7.0\n"), true)
         XCTAssertEqual(check("suprowire 1.6.1"), false)
         XCTAssertEqual(check("suprowire 1.7.0-rc.1"), false)
-        XCTAssertEqual(check("suprowire 2.1.0", (2, 1, 0)), true)
+        XCTAssertEqual(check("suprowire 2.1.0", AppVersion(2, 1, 0)), true)
         // A pre-release is older than its own release only.
         for (version, supported) in [("3.0.0", true), ("3.0.1", true), ("3.1.0-beta.1", true), ("4.0.0-rc.1", true),
                                      ("3.0.0-rc.1", false), ("2.99.99", false), ("2.4.2", false)] {

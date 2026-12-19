@@ -43,6 +43,18 @@ struct Origins {
 enum Bindings {
     /// Only the CLI opens a profile. Obtain its path from the paired chat ledger.
     static func read(_ environment: Environment, withOrigins: Bool = false) throws -> Ledger {
+        try query(environment) { try read($0, withOrigins: withOrigins) }
+    }
+
+    /// The schema version alone, also of a ledger this app cannot read.
+    static func schema(_ environment: Environment) throws -> Int64 {
+        try query(environment) { conn in
+            guard let version = try conn.rows("PRAGMA user_version").first?.first?.int else { throw WireError("failed") }
+            return version
+        }
+    }
+
+    private static func query<T>(_ environment: Environment, _ body: (ReadOnlyDatabase) throws -> T) throws -> T {
         let path = environment.database
         let parent = (path as NSString).deletingLastPathComponent
         let directory = try lstatInfo(parent)
@@ -57,12 +69,12 @@ enum Bindings {
         // check that no checkpoint changed it meanwhile.
         for attempt in 0..<5 {
             do {
-                return try read(ReadOnlyDatabase(path: path), withOrigins: withOrigins)
+                return try body(ReadOnlyDatabase(path: path))
             } catch let error as SQLiteError where error.cannotOpen {
                 let before = try lstatInfo(path)
                 if access(path + "-wal", F_OK) != 0 {
-                    let ledger = Result { try read(ReadOnlyDatabase(path: path, immutable: true), withOrigins: withOrigins) }
-                    if sameFile(before, try lstatInfo(path)) { return try ledger.get() }
+                    let result = Result { try body(ReadOnlyDatabase(path: path, immutable: true)) }
+                    if sameFile(before, try lstatInfo(path)) { return try result.get() }
                 }
                 // A client opened or closed the ledger just now.
                 usleep(20_000 << UInt32(attempt))
@@ -80,8 +92,8 @@ enum Bindings {
         try conn.execute("PRAGMA trusted_schema=OFF")
         try conn.execute("BEGIN")
         defer { try? conn.execute("ROLLBACK") }
-        let version = try conn.rows("PRAGMA user_version").first?.first
-        try require(version == .int(8), "schema")
+        let version = try conn.rows("PRAGMA user_version").first?.first?.int
+        try require(version.map(Compatibility.current.databaseSchemas.contains) ?? false, "schema")
         // Several organizations can use one workspace name. Match the client's
         // unique_origin check before using an address as a lookup key.
         let servers = "SELECT namespace, origin FROM accounts UNION SELECT namespace, origin FROM bindings"

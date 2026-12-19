@@ -555,6 +555,43 @@ final class WireTests: XCTestCase {
         }
     }
 
+    /// The updater has to know the formats even if this app cannot read them.
+    func testTheFormatsOfTheInstalledClient() throws {
+        func formats() throws -> InstalledClient? { try wire.installedClient() }
+        let release = ClientVersion(AppVersion(3, 0, 0))
+        try fake("print('{\"schema\":3,\"chats\":[]}')")
+        XCTAssertEqual(try formats(), InstalledClient(version: release, status: .value(3), database: .value(8)))
+        XCTAssertEqual(commands(), ["--version", "--version", "status --json"])
+        db.exec("PRAGMA user_version=9")
+        try fake(version: "print('suprowire 3.4.0')", "print('{\"schema\":4,\"anything\":1}')")
+        XCTAssertEqual(try formats(), InstalledClient(version: ClientVersion(AppVersion(3, 4, 0)), status: .value(4),
+                                                      database: .value(9)))
+        try fake("sys.exit(1)")
+        XCTAssertEqual(try formats()?.status, .unreadable)
+        try fake("print('{\"schema\":\"3\"}')")
+        XCTAssertEqual(try formats()?.status, .unreadable)
+        chmod(root, 0o755)
+        XCTAssertEqual(try formats()?.database, .unreadable)
+        chmod(root, 0o700)
+
+        // An older client is asked for its version and for nothing else.
+        _ = commands()
+        try fake(version: "print('suprowire 2.4.2')", "sys.exit('never reached')")
+        XCTAssertEqual(try formats(), InstalledClient(version: ClientVersion(AppVersion(2, 4, 2)), status: .unreadable,
+                                                      database: .unreadable))
+        XCTAssertEqual(commands(), ["--version"])
+        try fake(version: "print('something else')", "sys.exit('never reached')")
+        XCTAssertThrowsError(try formats()) { XCTAssertEqual($0 as? UpdateError, UpdateError("client_unknown")) }
+        // Without a chat or a client there is nothing to read.
+        try fake("sys.exit('never reached')")
+        _ = commands()
+        unlink(environment.database)
+        XCTAssertEqual(try formats(), InstalledClient(version: release, status: .absent, database: .absent))
+        XCTAssertEqual(commands(), ["--version"])
+        unlink(root + "/suprowire")
+        XCTAssertNil(try formats())
+    }
+
     func testOverlappingOrganizationsDoNotMergeOrBlockOtherNamespaces() throws {
         db.exec("INSERT INTO accounts VALUES ('shop', 'https://two.test');")
         var rows: [[String: Any]] = ["https://one.test", "https://two.test"].map {

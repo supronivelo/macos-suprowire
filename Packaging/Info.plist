@@ -44,6 +44,16 @@
 	<string>13.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>SuproWireMinimumClient</key>
+	<string>3.0.0</string>
+	<key>SuproWireStatusSchemas</key>
+	<array>
+		<integer>3</integer>
+	</array>
+	<key>SuproWireDatabaseSchemas</key>
+	<array>
+		<integer>8</integer>
+	</array>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © Supro Nivelo. Apache License 2.0.</string>
 </dict>
