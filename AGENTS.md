@@ -15,7 +15,8 @@ Port changes from it; do not redesign them here.
 | `Sources/SuproWireMenu/AppState.swift` | state of `BarWidget.qml`, `Questions.qml`, `Directory.qml`, `Composer.qml` |
 | `Sources/SuproWireMenu/PanelView.swift` | layout of the QML views |
 | `Tests/SuproWireKitTests/*` | `tests/test_wire.py`, `tests/model.mjs`, `tests/test_preferences.py`, `tests/integration.py` |
-| `Tests/SuproWireMenuTests/*` | none, checks `AppState.swift` with a simulated CLI (macOS only) |
+| `Sources/SuproWireKit/Update.swift`, `Sources/SuproWireMenu/Updater.swift`, `UpdateSystem.swift` | none, updates of this app |
+| `Tests/SuproWireMenuTests/*` | none, checks `AppState.swift` and the updater with a simulated CLI and GitHub (macOS only) |
 
 Current base: plugin **1.0.0** (`428095c`), SuproWire client **3.0.0**.
 
@@ -67,6 +68,19 @@ Both apps were compared for 1.0.0. Change these points in both:
   credentials. Only the CLI does. The pairing database is opened read-only
   with `trusted_schema=OFF`.
 - Sends accept a capture token only, never a path.
+- The updater installs only what passes `UpdatePipeline.verify`: the checksum,
+  an intact Developer ID signature of our team, the same bundle identifier,
+  notarization, the signed version of the release and higher than the installed
+  one, and formats that read the installed client. Nothing can turn a rule off.
+  A failure installs nothing.
+- The updater contacts only the hosts in `Release.allows` and builds every URL
+  from the parsed version, never from GitHub's answer.
+- The updater replaces the app in one step, only while `AppState.idle` holds or
+  after a click on the button. The previous version stays until the new one runs.
+- Installed apps depend on the format of a release: the tag `vX.Y.Z`,
+  `SuproWire-X.Y.Z.zip` with `SuproWire.app`, `SHA256SUMS`, the team, the bundle
+  identifier and the `SuproWire…` keys in `Info.plist`. Changing any of them
+  stops their updates.
 - `SuproWireKit` imports only Foundation and SQLite3 and must build on Linux.
 
 ## Compatibility checklist
@@ -81,11 +95,14 @@ For every plugin or client release:
    permissions, `error.schema` says to update this app, and the tooltip
    mentions right-click or ⌥-click. `StringsTests` requires identical keys.
 3. Check the pairing database schema in the client. Add a new schema
-   version to `Bindings.swift` only after its columns are verified, and
-   add a fixture to `WireTests`.
+   version to `Compatibility.current` in `Update.swift` only after its columns
+   are verified, and add a fixture to `WireTests`.
 4. Check new CLI exit codes, especially the desktop rejections (20–27),
-   `schema` of `suprowire status --json` in `Wire.swift` and
-   `Client.minimumVersion`. Copy `src/computer_names.json` of the client to
+   and `schema` of `suprowire status --json`. `Compatibility.current` has the
+   formats this app reads and its oldest client. Keep the `SuproWire…` keys in
+   `Packaging/Info.plist` equal (`UpdateTests` compares them). The updater of
+   older versions reads them to decide. If a client release changes a format,
+   publish the app that reads both the old and the new one first. Copy `src/computer_names.json` of the client to
    `Tests/SuproWireKitTests/Fixtures`.
 5. Update `SUPROWIRE_VERSION` in `.github/workflows/ci.yml`, run the
    integration tests against the new binaries and update the tested
@@ -97,7 +114,8 @@ For every plugin or client release:
 8. Bump `VERSION` and update the differences listed below.
 9. After CI passes on `main`, push an annotated tag `vX.Y.Z` with the
    release notes as its message. The release workflow signs, notarizes and
-   publishes it. Do not push a tag without the owner's approval.
+   publishes it. Do not push a tag without the owner's approval. Before a
+   release made by hand, run `ReleaseTests` on `dist/` as in `README.md`.
 
 ## Differences from the plugin
 
@@ -118,6 +136,7 @@ For every plugin or client release:
 - Settings and Quit are in the panel's ⋯ menu.
 - The draft has separate texts for an offline, a paused and a closed
   recipient. The plugin has one text for offline and paused.
+- The app updates itself from GitHub releases. Omarchy updates the plugin.
 - The update prompt adds an explanation and **Check again**.
 - The client version is read again only when the client may have changed. The
   plugin reads it before every request.

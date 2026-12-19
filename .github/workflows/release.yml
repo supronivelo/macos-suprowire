@@ -88,6 +88,12 @@ jobs:
           SIGN_KEYCHAIN="$keychain" NOTARY_PROFILE=suprowire-ci NOTARY_KEYCHAIN="$keychain" ./scripts/bundle.sh
           codesign -dv --verbose=2 dist/SuproWire.app 2>&1 | grep -Fx "TeamIdentifier=A2A543D72R"
 
+      - name: Check the release with the rules of the updater
+        run: |
+          set -euo pipefail
+          SUPROWIRE_RELEASE_DIR="$PWD/dist" swift test --filter ReleaseTests 2>&1 | tee "$RUNNER_TEMP/release-tests.log"
+          ! grep -Eq "Test Case .* skipped" "$RUNNER_TEMP/release-tests.log"
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

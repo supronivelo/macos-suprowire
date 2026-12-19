@@ -6,8 +6,8 @@ an agent without leaving your app.
 
 This menu bar app is a port of the
 [SuproWire plugin for Omarchy](https://github.com/supronivelo/omarchy-suprowire).
-Its behavior, wording and safety rules follow the plugin. Version 1.0 works with
-SuproWire 3.0.
+Its behavior, wording and safety rules follow the plugin. Version 1.1 works with
+SuproWire 3.0 and keeps itself up to date.
 
 <p align="center">
   <img src="docs/agents.png" width="405" alt="The menu bar panel with the states Ready, Needs action, Online, Paused and Offline. bob/crm/api is waiting for an answer and bob/crm/deploy says how to fix its connection.">
@@ -37,6 +37,9 @@ SuproWire 3.0.
    `spctl -a -vv -t exec /Applications/SuproWire.app`.
    It should report `source=Notarized Developer ID`.
 
+Version 1.0.0 cannot update itself. Replace it with 1.1.0 or later by hand
+once. After that the app [updates itself](#updates).
+
 A build you make yourself with `scripts/bundle.sh` is signed ad hoc. macOS
 blocks its first launch. Control-click the app, choose **Open**, then
 **Open** again. On macOS 15 and later, open **System Settings → Privacy &
@@ -45,6 +48,44 @@ Security** and choose **Open Anyway** instead.
 The app has no Dock icon. Look for the two speech bubbles in the menu bar.
 To start it with your Mac, open **Settings…** from the panel's **⋯** menu
 and turn on **Open at login**.
+
+## Updates
+
+The app looks for a new version on GitHub shortly after it starts and then
+about once a day. It downloads and verifies the new version, waits until the
+panel and the settings have been closed for 30 seconds, replaces itself and
+starts again. It does not restart during a send, with an unread warning about a
+send or within an hour of your last send, because the new version does not know
+its receipt.
+
+Choose **Check for Updates…** in the panel's **⋯** menu to check now. To update
+only this way, turn off **Keep SuproWire for macOS up to date** in the settings.
+The app then contacts GitHub only when you ask.
+
+Before anything is installed, all of this has to hold:
+
+- The zip matches `SHA256SUMS` of the latest stable release. Drafts and
+  pre-releases do not count.
+- The whole app has an intact Developer ID signature of team `A2A543D72R` and
+  the same bundle identifier, and Apple notarized it.
+- The signed version is the version of the release and higher than yours. The
+  app never installs an older one.
+- The new version runs on your macOS and reads the installed SuproWire client.
+  Each version declares this in its signed `Info.plist`. The app checks the
+  client again right before the installation.
+
+The two versions are exchanged in one step. The previous one is removed only
+after the new one has started. If it does not start, the previous one comes
+back. If anything does not hold, nothing is installed and the panel links to
+the download page. An update that only waits for a newer client or macOS is
+shown when you check yourself.
+
+If the client was updated to a format that this app cannot read, the app looks
+for a new version at once and then every hour.
+
+The app does not replace itself if you built it yourself or if it cannot write
+to its folder, for example on a disk image, directly in Downloads or in
+**Applications** without admin rights. It then links to the download page.
 
 ## Permissions
 
@@ -182,6 +223,7 @@ open suprowire-menu://toggle   # also open, close, compose, refresh
 | Show the number of pending questions | on |
 | Global shortcut | off |
 | Open at login | off |
+| Keep SuproWire for macOS up to date | on |
 
 The settings are also available with `defaults`, for example
 `defaults write com.supronivelo.suprowire.menu refreshSeconds -int 0`.
@@ -203,6 +245,10 @@ workspace using hashed identifiers in
 `~/Library/Application Support/SuproWire`. The same folder stores up to
 2,560 recent group choices in `folds.json`. Remove that file to reset the
 groups.
+
+The app itself contacts only GitHub, and only for [updates](#updates). It
+sends no identifier, no version and no cookies. GitHub sees your IP address, as
+with any download.
 
 Selection, clipboard and region capture run only when you request them.
 Draft text travels to the CLI over standard input. Screenshots are held in a
@@ -251,19 +297,34 @@ write `docs/releases/<version>.md`, commit to `main`, then push an annotated
 tag with that text. The tag message becomes the release notes.
 
 ```sh
-git tag -a v1.0.0 -F docs/releases/1.0.0.md --cleanup=verbatim
-git push origin v1.0.0
+git tag -a v1.1.0 -F docs/releases/1.1.0.md --cleanup=verbatim
+git push origin v1.1.0
 ```
 
 The workflow checks that the tag matches `VERSION` and is on `main`. It runs
 the tests, signs with the Supro Nivelo Developer ID, notarizes, staples and
-checks Gatekeeper. Then it attaches the zip and `SHA256SUMS` to the release.
+checks Gatekeeper. Then it runs the rules of the updater on the result and
+attaches the zip and `SHA256SUMS` to the release.
 The credentials are secrets of the `macos-release` environment, which only
 `v*` tags can use. To set them, export the Developer ID Application identity
 from Keychain Access as a `.p12`, create an App Store Connect API key with
 the Developer role, and run
 `scripts/set-release-secrets.sh <certificate.p12> <AuthKey_ID.p8> <issuer-id>`.
 The script checks both locally before it uploads them.
+
+Installed apps update from the latest release, also from one made by hand on a
+Mac. Build it with `SIGN_IDENTITY` and `NOTARY_PROFILE` as above, check it with
+the rules of the updater and attach both files before you publish it:
+
+```sh
+SUPROWIRE_RELEASE_DIR="$PWD/dist" swift test --filter ReleaseTests
+gh release create v1.1.0 dist/SuproWire-1.1.0.zip dist/SHA256SUMS --verify-tag \
+  --title "SuproWire for macOS 1.1.0" --notes-file docs/releases/1.1.0.md
+```
+
+To withdraw a release, delete it on GitHub or mark it as a pre-release. Apps
+that did not install it yet drop it at their next check. Apps that did need a
+higher version, because the updater never goes back.
 
 Unit tests use a fake CLI written in Python, a temporary HOME and PATH, and
 SQLite databases with schema 8. Integration tests use temporary
