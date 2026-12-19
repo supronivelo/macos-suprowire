@@ -6,7 +6,7 @@ an agent without leaving your app.
 
 This menu bar app is a port of the
 [SuproWire plugin for Omarchy](https://github.com/supronivelo/omarchy-suprowire).
-Its behavior, wording and safety rules follow the plugin. Version 0.9 works with
+Its behavior, wording and safety rules follow the plugin. Version 1.0 works with
 SuproWire 3.0.
 
 <p align="center">
@@ -249,8 +249,8 @@ write `docs/releases/<version>.md`, commit to `main`, then push an annotated
 tag with that text. The tag message becomes the release notes.
 
 ```sh
-git tag -a v0.9.0 -F docs/releases/0.9.0.md --cleanup=verbatim
-git push origin v0.9.0
+git tag -a v1.0.0 -F docs/releases/1.0.0.md --cleanup=verbatim
+git push origin v1.0.0
 ```
 
 The workflow checks that the tag matches `VERSION` and is on `main`. It runs
