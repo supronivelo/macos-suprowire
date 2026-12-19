@@ -159,6 +159,56 @@ final class WireTests: XCTestCase {
         XCTAssertEqual(Set(everyCall()), ["missing"])
     }
 
+    /// Runs `work` on its own thread. Returns nil if it has not finished in time.
+    func within(_ seconds: Double, _ work: @escaping @Sendable () -> String) -> String? {
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var answer = ""
+        Thread.detachNewThread {
+            answer = work()
+            done.signal()
+        }
+        return done.wait(timeout: .now() + seconds) == .success ? answer : nil
+    }
+
+    /// Exit 2 makes the client forget its version. During the version check
+    /// itself that once waited for a lock the same thread already held.
+    func testAVersionThatEndsWithExit2NeverBlocks() throws {
+        let wire = wire!
+        try fake(version: "sys.exit(2)", "sys.exit('never reached')")
+        let check: @Sendable () -> String = { code { try wire.attention(details: false) } }
+        // A blocked check would also block every later one, so stop at the first.
+        guard let first = within(10, check) else { return XCTFail("The version check is blocked") }
+        XCTAssertEqual(first, "version_check")
+        XCTAssertEqual(within(10, check), "version_check")
+        XCTAssertEqual(commands(), ["--version", "--version"])
+        try fake("print('{\"questions\":[]}')")
+        XCTAssertEqual(within(10, check), "ok")
+        XCTAssertEqual(commands(), ["--version", "questions list"])
+    }
+
+    /// The panel forgets the version on the main thread when the user refreshes.
+    func testForgettingTheVersionNeverWaitsForARunningCheck() throws {
+        let wire = wire!
+        let started = root + "/started"
+        try fake(version: "import time; open(\(py(started)), 'w').close(); time.sleep(2); print('suprowire 3.0.0')",
+                 "print('{\"questions\":[]}')")
+        let done = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            _ = code { try wire.attention(details: false) }
+            done.signal()
+        }
+        let limit = Date().addingTimeInterval(10)
+        while access(started, F_OK) != 0 && Date() < limit { usleep(10_000) }
+        let before = Date()
+        wire.client.forgetVersion()
+        XCTAssertLessThan(Date().timeIntervalSince(before), 1)
+        XCTAssertEqual(done.wait(timeout: .now() + 10), .success)
+        // The running check started before the reset, so the next request checks again.
+        XCTAssertEqual(commands(), ["--version", "questions list"])
+        XCTAssertEqual(code { try wire.attention(details: false) }, "ok")
+        XCTAssertEqual(commands(), ["--version", "questions list"])
+    }
+
     func testAnUpdateIsNoticedWithoutARestart() throws {
         let questions = "print('{\"questions\":[]}')"
         try fake(version: "print('suprowire 2.4.2')", questions)
@@ -346,6 +396,46 @@ final class WireTests: XCTestCase {
         respond([overview([local]), IDENTITY,
                  with(REMOTE, ["contacts": [with(remote, ["computer": String(repeating: "é", count: 80)])]])])
         XCTAssertEqual(try wire.directory().labels?[TARGET]?.computer, String(repeating: "é", count: 64))
+    }
+
+    /// The cases of the client (`src/computer_names.json`). The list, the
+    /// tooltip and VoiceOver get the name that the client itself would keep.
+    func testComputerNamesAreCleanedAsInTheClient() throws {
+        let file = try XCTUnwrap(Bundle.module.url(forResource: "computer_names", withExtension: "json",
+                                                   subdirectory: "Fixtures"))
+        let cases = try XCTUnwrap(try JSON.parse(Data(contentsOf: file)).array)
+        XCTAssertGreaterThan(cases.count, 10)
+        // Swift compares canonically equivalent strings as equal. Compare the code points.
+        func points(_ text: String?) -> [UInt32]? { text?.unicodeScalars.map(\.value) }
+        for pair in cases {
+            let pair = try XCTUnwrap(pair.array)
+            let given = try XCTUnwrap(pair[0].string), expected = pair[1].string
+            respond([overview([["agent": ME, "client": "codex", "project": "demo", "current": false, "state": "online"]]),
+                     IDENTITY, with(REMOTE, ["contacts": [["agent": TARGET, "state": "offline", "client": "codex",
+                                                           "computer": given]]])])
+            let data = try wire.directory()
+            XCTAssertEqual(points(data.labels?[TARGET]?.computer), points(expected), given)
+            let row = try XCTUnwrap(Model.readDirectory(data).entries[TARGET]?.row)
+            XCTAssertEqual(points(Model.computer(row)), points(expected ?? ""), given)
+            XCTAssertEqual(points(Model.computer(AgentRow(agent: TARGET, computer: given))), points(expected ?? ""), given)
+        }
+    }
+
+    func testEmojiInAComputerNameStayWhole() throws {
+        func shown(_ name: String) throws -> String {
+            _ = always(overview([["agent": "alice/shop/web", "client": "claude", "state": "offline", "computer": name]]))
+            let row = AgentRow(agent: "alice/shop/web", client: "claude",
+                               computer: try wire.status().agents[0].computer)
+            XCTAssertEqual(Model.detail(row), "Claude Code · " + Model.computer(row))
+            return Model.computer(row)
+        }
+        let coder = "👩\u{200d}💻"
+        XCTAssertEqual(try shown(coder).count, 1)
+        XCTAssertEqual(Array(try shown(coder).unicodeScalars), Array(coder.unicodeScalars))
+        XCTAssertEqual(try shown(String(repeating: "😀", count: 64)).count, 64)
+        XCTAssertEqual(try shown(String(repeating: "😀", count: 90)).count, 64)
+        // The app shows plain text, so markup needs no change.
+        XCTAssertEqual(try shown("<b>R&D</b>"), "<b>R&D</b>")
     }
 
     func testDirectoryChecksPresenceScopeLifetimeAndExcludesPrivateDetails() throws {

@@ -14,7 +14,8 @@ var targets: [Target] = [
     ),
     .testTarget(
         name: "SuproWireKitTests",
-        dependencies: ["SuproWireKit", "CSQLite"]
+        dependencies: ["SuproWireKit", "CSQLite"],
+        resources: [.copy("Fixtures")]
     ),
 ]
 

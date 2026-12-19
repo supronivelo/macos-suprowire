@@ -142,8 +142,9 @@ public enum Model {
         client == "codex" ? "openai" : client == "claude" ? "claude" : ""
     }
 
-    /// The line below an address: the name of the owner's other computer.
-    public static func computer(_ row: AgentRow) -> String { clean(row.computer, 64) }
+    /// The name of the owner's other computer. The line below an address may cut
+    /// it to the width of the panel. The tooltip and VoiceOver have all of it.
+    public static func computer(_ row: AgentRow) -> String { ComputerName.clean(row.computer) }
 
     /// What runs the chat and where, for the tooltip.
     public static func detail(_ row: AgentRow) -> String {
@@ -372,7 +373,7 @@ public enum Model {
             // Whether a contact is Codex or Claude. Only own remote addresses name a computer.
             let label = labels?[target]
             let client = ["codex", "claude"].contains(label?.client) ? label?.client : nil
-            let computer = across ? clean(label?.computer, 64) : ""
+            let computer = across ? ComputerName.clean(label?.computer) : ""
             // Preserve the richer status of our own receiver when it is also a contact.
             let entry = entries[target] ?? add(AgentRow(
                 agent: target, client: client, state: state == "online" || state == "offline" ? state : "unknown",

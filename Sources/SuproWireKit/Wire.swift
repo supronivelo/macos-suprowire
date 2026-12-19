@@ -295,8 +295,7 @@ public final class Wire: @unchecked Sendable {
 
     /// The name of another computer, or nil if nothing readable is left.
     static func computer(_ row: JSONObject) -> String? {
-        guard row["computer"]?.string != nil, let text = try? displayText(row["computer"]) else { return nil }
-        let name = PyText.prefix(text, 64)
+        let name = ComputerName.clean(row["computer"]?.string)
         return name.isEmpty ? nil : name
     }
 

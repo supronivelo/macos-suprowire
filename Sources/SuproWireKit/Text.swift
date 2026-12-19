@@ -74,6 +74,42 @@ enum PyText {
     }
 }
 
+/// The name of a computer, cleaned as the client does in `src/computer.rs`.
+/// `Tests/SuproWireKitTests/Fixtures/computer_names.json` has the shared cases.
+enum ComputerName {
+    static let limit = 64
+
+    /// Controls and invisible marks that can reorder or hide text. The joiners
+    /// U+200C and U+200D stay, because emoji and some scripts need them.
+    private static func isHidden(_ s: Unicode.Scalar) -> Bool {
+        switch s.value {
+        case 0x061c, 0x200b, 0x200e, 0x200f, 0x202a...0x202e, 0x2060, 0x2066...0x2069, 0xfeff: return true
+        default: return s.properties.generalCategory == .control
+        }
+    }
+
+    /// One line of at most 64 code points, or an empty string if nothing is left.
+    static func clean(_ value: String?) -> String {
+        guard let value else { return "" }
+        var name = String.UnicodeScalarView()
+        var count = 0
+        var space = false
+        for s in value.unicodeScalars {
+            // Line breaks are white space first and controls second.
+            if s.properties.isWhitespace {
+                space = count > 0
+            } else if !isHidden(s) {
+                // A space that would end the name is left out.
+                guard count + (space ? 2 : 1) <= limit else { break }
+                if space { name.append(" "); count += 1; space = false }
+                name.append(s)
+                count += 1
+            }
+        }
+        return String(name)
+    }
+}
+
 /// Address and identifier checks shared by the bridge and the model.
 public enum Address {
     /// `[a-z][a-z0-9_-]{0,31}` with ASCII letters only.

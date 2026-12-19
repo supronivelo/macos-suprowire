@@ -92,4 +92,16 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(tooltip("bob/crm/qa", "cs").dropFirst(2).first, "Soukromá")
         XCTAssertTrue(tooltip("bob/crm/qa", "cs").contains("Start SuproWire there."))
     }
+
+    /// Only the line in the list cuts a long name.
+    func testTheTooltipHasTheWholeComputerName() {
+        let name = String(repeating: "👩\u{200d}💻", count: 20)
+        let row = StatusRow(agent: "bob/crm/qa", client: "codex", state: "offline", computer: name)
+        let book = Model.readDirectory(DirectoryResult(agents: [row], unavailable: 0, ambiguous: [], routes: [:],
+                                                       presence: [:], remembered: [:], partial: false))
+        let entry = book.entries["bob/crm/qa"]!
+        XCTAssertTrue(AgentRowView.tooltip(entry, entry.row, "", "", Strings(language: "en"))
+            .components(separatedBy: "\n").contains("Codex · " + name))
+        XCTAssertEqual(name.count, 20)
+    }
 }

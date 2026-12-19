@@ -253,7 +253,7 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(book.entries[peer]!.row.client, "claude")
         XCTAssertNil(book.entries[peer]!.row.computer)
         XCTAssertEqual(book.entries[lab]!.row.client, "codex")
-        XCTAssertEqual(book.entries[lab]!.row.computer, "StudioMac")
+        XCTAssertEqual(book.entries[lab]!.row.computer, "Studio<Mac>")
         // A label describes a contact. It can never create one.
         XCTAssertNil(book.entries["bob/shop/absent"])
         let odd = Model.directory([code], routes([ref(code): [peer]]), [peer: "online"], nil, nil,

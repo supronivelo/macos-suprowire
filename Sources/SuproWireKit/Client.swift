@@ -53,8 +53,13 @@ public final class Client: @unchecked Sendable {
         let supported: Bool
         let at: TimeInterval
     }
+    /// Held while the version is read, so concurrent requests share one answer.
+    private let checking = NSLock()
+    /// Guards the two values below. Never held while a process runs, because
+    /// `forgetVersion` is called on the main thread and by the check itself.
     private let gate = NSLock()
     private var checked: Checked?
+    private var forgotten = 0
 
     public init(environment: Environment = .current) {
         self.environment = environment
@@ -108,15 +113,17 @@ public final class Client: @unchecked Sendable {
     /// changes, so a poll normally starts one process.
     func requireSupported() throws {
         if clientHook != nil { return }
-        gate.lock()
-        defer { gate.unlock() }
+        checking.lock()
+        defer { checking.unlock() }
         let binary = binaryStamp()
         let now = ProcessInfo.processInfo.systemUptime
-        if let checked, checked.binary == binary, checked.supported || now - checked.at < recheckSeconds {
-            if checked.supported { return }
+        gate.lock()
+        let known = checked, round = forgotten
+        gate.unlock()
+        if let known, known.binary == binary, known.supported || now - known.at < recheckSeconds {
+            if known.supported { return }
             throw WireError("update_required")
         }
-        checked = nil
         let version: Data
         do {
             version = try run(["--version"], timeout: 3)
@@ -128,14 +135,18 @@ public final class Client: @unchecked Sendable {
         guard let supported = Client.versionAtLeast(version, Client.minimumVersion) else {
             throw WireError("version_check")
         }
-        checked = Checked(binary: binary, supported: supported, at: now)
+        gate.lock()
+        // An answer read before `forgetVersion` counts for this request only.
+        if round == forgotten { checked = Checked(binary: binary, supported: supported, at: now) }
+        gate.unlock()
         try require(supported, "update_required")
     }
 
-    /// Read the version again before the next command.
+    /// Read the version again before the next command. Never waits for a check.
     public func forgetVersion() {
         gate.lock()
         checked = nil
+        forgotten += 1
         gate.unlock()
     }
 

@@ -37,7 +37,8 @@ Both apps were compared for 1.0.0. Change these points in both:
 
 - Treat all CLI output as untrusted data. Show it only as plain text
   (`Text(verbatim:)`, `NSTextField.stringValue`), sanitized as
-  `display_text` and `clean` do. Never pass it to a shell, URL or path.
+  `display_text` and `clean` do. A computer name is cleaned as in the client
+  (`ComputerName`). Never pass any of it to a shell, URL or path.
 - Neither presence nor a preference creates a route. Only verified contacts
   or remote grants from the same owner can.
 - If a send's confirmation is uncertain, retrying the unchanged draft
@@ -84,7 +85,8 @@ For every plugin or client release:
    add a fixture to `WireTests`.
 4. Check new CLI exit codes, especially the desktop rejections (20–27),
    `schema` of `suprowire status --json` in `Wire.swift` and
-   `Client.minimumVersion`.
+   `Client.minimumVersion`. Copy `src/computer_names.json` of the client to
+   `Tests/SuproWireKitTests/Fixtures`.
 5. Update `SUPROWIRE_VERSION` in `.github/workflows/ci.yml`, run the
    integration tests against the new binaries and update the tested
    versions in `README.md`.
