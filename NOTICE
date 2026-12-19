@@ -1,0 +1,14 @@
+SuproWire for macOS
+
+Codex and Claude icons
+  Sources/SuproWireMenu/Resources/icons/openai.svg
+  Sources/SuproWireMenu/Resources/icons/claude.svg
+  From Codicons, Copyright (c) Microsoft Corporation and contributors
+  https://github.com/microsoft/vscode-codicons
+  Commit 43b423c3ded35014a55a6628197aa4d7689c6e06, files unchanged.
+  The app tints them with the color of the state.
+  License: Creative Commons Attribution 4.0 International
+  https://creativecommons.org/licenses/by/4.0/
+
+The license covers the drawings only. The Codex and Claude logos are
+trademarks of their owners and identify the program that runs a chat.

@@ -181,8 +181,24 @@ struct SVGPath: Shape {
     }
 }
 
-/// The stroked icons of `ActivityBadge.qml` and `GroupIcon.qml`.
+/// The stroked icons of `ActivityBadge.qml` and `GroupIcon.qml`, and the
+/// client icons from Codicons (see `NOTICE`).
 enum Icons {
+    /// Template images for `Model.clientIcon`, from the app bundle or the package resources.
+    @MainActor static let clients: [String: NSImage] = {
+        var found: [String: NSImage] = [:]
+        for name in ["openai", "claude"] {
+            var url = Bundle.main.url(forResource: name, withExtension: "svg", subdirectory: "icons")
+            #if SWIFT_PACKAGE
+            if url == nil { url = Bundle.module.url(forResource: name, withExtension: "svg", subdirectory: "icons") }
+            #endif
+            guard let url, let image = NSImage(contentsOf: url) else { continue }
+            image.isTemplate = true
+            found[name] = image
+        }
+        return found
+    }()
+
     static func activity(_ activity: String) -> String {
         switch activity {
         case "working": return "M2 12h5l3-9 4 18 3-9h5"

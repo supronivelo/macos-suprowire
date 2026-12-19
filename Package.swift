@@ -24,7 +24,7 @@ products.append(.executable(name: "SuproWireMenu", targets: ["SuproWireMenu"]))
 targets.append(.executableTarget(
     name: "SuproWireMenu",
     dependencies: ["SuproWireKit"],
-    resources: [.copy("Resources/suprowire.png")],
+    resources: [.copy("Resources/suprowire.png"), .copy("Resources/icons")],
     linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("ServiceManagement")]
 ))
 #endif

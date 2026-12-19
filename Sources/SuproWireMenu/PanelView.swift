@@ -381,7 +381,7 @@ private struct DirectoryView: View {
             case .person(let entry):
                 let row = Model.withActivity(entry.row, state.activityByPin, state.remoteUntil, state.activityClock)
                 let step = Model.nextStep(row)
-                let base = total + 29 + (Model.detail(row).isEmpty ? 0 : 15)
+                let base = total + 29 + (Model.computer(row).isEmpty ? 0 : 15)
                 if !step.isEmpty { return base + 4 + 14 * CGFloat(min(3, step.count / 45 + 1)) }
                 return base + (Model.showsActivity(row) && !Model.activityReason(row).isEmpty ? 17 : 0)
             }
@@ -476,7 +476,7 @@ private struct AgentRowView: View {
         let activity = Model.activity(row)
         let reason = Model.activityReason(row)
         let nextStep = Model.nextStep(row)
-        let detail = Model.detail(row)
+        let computer = Model.computer(row)
         let reported = Model.showsActivity(row)
         let activityLabel = activity.isEmpty ? "" : t.t(Model.activityKey(row))
         let reasonLabel = reason.isEmpty ? "" : t.t("reason." + reason)
@@ -488,10 +488,7 @@ private struct AgentRowView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
-                Circle()
-                    .fill(connection == "offline" ? Color.clear : stateColor)
-                    .overlay(Circle().strokeBorder(connection == "offline" ? stateColor : .clear, lineWidth: 1))
-                    .frame(width: 8, height: 8)
+                StateIcon(client: row.client, color: stateColor, offline: connection == "offline")
                     .frame(width: 18)
                 Text(verbatim: entry.agent)
                     .fontWeight(canPick ? .bold : .regular)
@@ -514,8 +511,8 @@ private struct AgentRowView: View {
                     .frame(width: 10)
             }
             .frame(minHeight: 29)
-            if !detail.isEmpty {
-                Text(verbatim: detail)
+            if !computer.isEmpty {
+                Text(verbatim: computer)
                     .font(.caption)
                     .foregroundStyle(Theme.muted)
                     .lineLimit(1)
@@ -552,7 +549,8 @@ private struct AgentRowView: View {
         .onTapGesture { if canPick { state.begin(entry.agent) } }
         .help(state.loading ? "" : tooltip(row, connection, diagnostic, activityDetail, canPick))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: [entry.agent, t.t(Model.statusLabel(row)), detail, activityDetail,
+        .accessibilityLabel(Text(verbatim: [entry.agent, Model.clientName(row.client), computer,
+                                            t.t(Model.statusLabel(row)), activityDetail,
                                             diagnostic.isEmpty ? "" : t.t("state." + diagnostic), nextStep]
             .filter { !$0.isEmpty }.joined(separator: " · ")))
         .accessibilityAddTraits(canPick ? .isButton : .isStaticText)
@@ -562,7 +560,7 @@ private struct AgentRowView: View {
     private func tooltip(_ row: AgentRow, _ connection: String, _ diagnostic: String, _ activityDetail: String,
                          _ canPick: Bool) -> String {
         let t = state.strings
-        let detail = Model.detail(row, project: true)
+        let detail = Model.detail(row)
         var text = entry.agent + "\n"
             + t.t(entry.kind == "other" && Model.connected(row) ? "agent.elsewhere" : "agent." + entry.kind)
             + " · " + t.t(Model.statusLabel(row))
@@ -574,6 +572,29 @@ private struct AgentRowView: View {
         if row.creationType == "generated" { text += "\n" + t.t("generatedName") }
         if !canPick { text += "\n" + t.t("noRoute") }
         return text
+    }
+}
+
+/// The icon of the client in the color of the state. An unknown client keeps a dot.
+private struct StateIcon: View {
+    let client: String?
+    let color: Color
+    let offline: Bool
+
+    var body: some View {
+        if let image = Icons.clients[Model.clientIcon(client)] {
+            Image(nsImage: image)
+                .resizable()
+                .renderingMode(.template)
+                .foregroundStyle(color)
+                .opacity(offline ? 0.6 : 1)
+                .frame(width: 15, height: 15)
+        } else {
+            Circle()
+                .fill(offline ? Color.clear : color)
+                .overlay(Circle().strokeBorder(offline ? color : .clear, lineWidth: 1))
+                .frame(width: 8, height: 8)
+        }
     }
 }
 

@@ -23,10 +23,12 @@ swift build -c release --product SuproWireMenu "${arch_flags[@]}"
 bin_dir=$(swift build -c release --product SuproWireMenu "${arch_flags[@]}" --show-bin-path)
 
 rm -rf "$app" "$zip"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/i18n"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/i18n" "$app/Contents/Resources/icons"
 cp "$bin_dir/SuproWireMenu" "$app/Contents/MacOS/SuproWire"
 cp Sources/SuproWireKit/Resources/i18n/*.json "$app/Contents/Resources/i18n/"
 cp Sources/SuproWireMenu/Resources/suprowire.png "$app/Contents/Resources/"
+cp Sources/SuproWireMenu/Resources/icons/*.svg "$app/Contents/Resources/icons/"
+cp LICENSE NOTICE "$app/Contents/Resources/"
 
 iconset=$(mktemp -d)/AppIcon.iconset
 mkdir -p "$iconset"

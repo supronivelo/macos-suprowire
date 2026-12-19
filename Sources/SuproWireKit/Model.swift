@@ -135,10 +135,17 @@ public enum Model {
         client == "codex" ? "Codex" : client == "claude" ? "Claude Code" : ""
     }
 
-    /// The line below an address: the client and the name of the owner's other
-    /// computer. The tooltip adds the project.
-    public static func detail(_ row: AgentRow, project: Bool = false) -> String {
-        [clientName(row.client), project ? clean(row.project) : "", clean(row.computer, 64)]
+    /// The icon of a known client, or an empty string. Never a name from the client's answer.
+    public static func clientIcon(_ client: String?) -> String {
+        client == "codex" ? "openai" : client == "claude" ? "claude" : ""
+    }
+
+    /// The line below an address: the name of the owner's other computer.
+    public static func computer(_ row: AgentRow) -> String { clean(row.computer, 64) }
+
+    /// What runs the chat and where, for the tooltip.
+    public static func detail(_ row: AgentRow) -> String {
+        [clientName(row.client), clean(row.project), computer(row)]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 

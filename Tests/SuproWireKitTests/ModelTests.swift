@@ -250,20 +250,32 @@ final class ModelTests: XCTestCase {
             unavailable: 0, ambiguous: [], routes: [ref(code): [peer]], presence: [peer: "online"], remembered: [:],
             partial: false, labels: labels))
         let rows = [code.agent, "alice/shop/web", peer].map { read.entries[$0]!.row }
-        XCTAssertEqual(rows.map { Model.detail($0) }, ["Codex", "Claude Code · Studio Mac", "Claude Code"])
-        XCTAssertEqual(rows.map { Model.detail($0, project: true) },
-                       ["Codex · shop", "Claude Code · Studio Mac", "Claude Code"])
+        XCTAssertEqual(rows.map(Model.computer), ["", "Studio Mac", ""])
+        XCTAssertEqual(rows.map { Model.clientIcon($0.client) }, ["openai", "claude", "claude"])
+        XCTAssertEqual(rows.map(Model.detail), ["Codex · shop", "Claude Code · Studio Mac", "Claude Code"])
     }
 
-    func testTheDetailLineNamesOnlyWhatIsKnown() {
+    func testOnlyAKnownClientHasAnIcon() throws {
+        for client in [nil, "unknown", "", "Codex", "openai", "../claude", "<b>"] {
+            XCTAssertEqual(Model.clientIcon(client), "")
+            XCTAssertEqual(Model.clientName(client), "")
+        }
+        // The app and scripts/bundle.sh load the icons by these names.
+        let icons = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Sources/SuproWireMenu/Resources/icons")
+        for client in ["codex", "claude"] {
+            let file = icons.appendingPathComponent(Model.clientIcon(client) + ".svg")
+            XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).hasPrefix("<svg "), file.path)
+        }
+    }
+
+    func testTheTooltipNamesOnlyWhatIsKnown() {
         XCTAssertEqual(Model.detail(AgentRow(agent: peer)), "")
         XCTAssertEqual(Model.detail(AgentRow(agent: peer, client: "unknown", project: "")), "")
-        // Only the tooltip names the project, so it alone adds no line.
-        let unknown = AgentRow(agent: peer, client: "unknown", project: "<shop>")
-        XCTAssertEqual(Model.detail(unknown), "")
-        XCTAssertEqual(Model.detail(unknown, project: true), "shop")
-        XCTAssertEqual(Model.detail(AgentRow(agent: peer, client: "codex", project: "shop", computer: "Studio Mac"),
-                                    project: true), "Codex · shop · Studio Mac")
+        XCTAssertEqual(Model.detail(AgentRow(agent: peer, client: "unknown", project: "<shop>")), "shop")
+        let full = AgentRow(agent: peer, client: "codex", project: "shop", computer: "Studio Mac")
+        XCTAssertEqual(Model.detail(full), "Codex · shop · Studio Mac")
+        XCTAssertEqual(Model.computer(full), "Studio Mac")
         XCTAssertEqual(Model.detail(AgentRow(agent: peer, client: "<b>", computer: "Studio Mac")), "Studio Mac")
         XCTAssertEqual(Model.detail(AgentRow(agent: peer, client: "codex", computer: String(repeating: "x", count: 90))),
                        "Codex · " + String(repeating: "x", count: 64))

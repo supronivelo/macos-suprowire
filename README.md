@@ -109,8 +109,9 @@ can respond only within its existing permissions.
 
 ## Agent activity
 
-The dot shows the state of the address. The label describes what the host
-reports. Without a useful report it shows the state.
+The icon shows whether the chat is Codex or Claude Code, in the color of its
+state. An address with an unknown client has a dot. The label describes what
+the host reports. Without a useful report it shows the state.
 
 | Label | Meaning |
 | --- | --- |
@@ -130,12 +131,11 @@ shares, ask the agent in that chat to run `suprowire activity --share off`,
 
 The panel header shows the online count. Hover over the menu bar icon to
 see how many agents are online on this computer. Each workspace shows
-groups for **On this computer**, **My other computers** and **Team**. The
-line below an address shows whether the chat is Codex or Claude Code. Your
-chats on another computer also show the name of that computer. Only you see
-it. To change it, run `suprowire computer --name "Studio Mac"` on that
-computer. Hover over an address for its state, the client's advice and any
-available project and naming details.
+groups for **On this computer**, **My other computers** and **Team**. Your
+chats on another computer show the name of that computer below the address.
+Only you see it. To change it, run `suprowire computer --name "Studio Mac"`
+on that computer. Hover over an address for its state, the client's advice
+and any available client, project and naming details.
 
 The states are the ones `suprowire status` reports.
 
@@ -270,3 +270,9 @@ accounts and loopback servers. They never send to your configured chats.
 ## License
 
 [Apache License 2.0](LICENSE)
+
+The Codex and Claude icons are `openai` and `claude` from
+[Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft,
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The app tints them with the color of the state. The logos are trademarks of
+their owners. See [NOTICE](NOTICE).
