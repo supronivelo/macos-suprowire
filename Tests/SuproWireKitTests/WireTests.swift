@@ -407,6 +407,43 @@ final class WireTests: XCTestCase {
         XCTAssertEqual(code { try wire.sender(ME) }, "sender")
     }
 
+    func testTheLedgerIsReadableWhetherOrNotTheClientHasItOpen() throws {
+        db.useClientJournal()
+        db.exec("UPDATE bindings SET agent_id=77")
+        // The change is still in the log of the open client.
+        XCTAssertEqual(access(environment.database + "-wal", F_OK), 0)
+        XCTAssertEqual(try mainBinding().agentID, 77)
+        db = nil
+        XCTAssertNotEqual(access(environment.database + "-wal", F_OK), 0)
+        let before = try Data(contentsOf: URL(fileURLWithPath: environment.database))
+        XCTAssertEqual(try mainBinding().agentID, 77)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: environment.database)), before)
+    }
+
+    func testTheLedgerStaysConsistentWhileTheClientOpensAndClosesIt() throws {
+        db.useClientJournal()
+        db = nil
+        let path = environment.database
+        let done = expectation(description: "writer")
+        DispatchQueue.global().async {
+            for n in 100..<400 {
+                let client = TestDatabase(path)
+                client.useClientJournal()
+                client.exec("BEGIN IMMEDIATE; UPDATE bindings SET agent_id=\(n); UPDATE bindings SET namespace_id=\(n); COMMIT")
+            }
+            done.fulfill()
+        }
+        var last: Int64 = 0
+        for _ in 0..<300 {
+            let main = try mainBinding()
+            if main.agentID >= 100 { XCTAssertEqual(main.agentID, main.namespaceID) }
+            XCTAssertGreaterThanOrEqual(main.agentID, last)
+            last = main.agentID >= 100 ? main.agentID : 0
+        }
+        wait(for: [done], timeout: 60)
+        XCTAssertEqual(try mainBinding().agentID, 399)
+    }
+
     func testPrivateLedgerChecks() throws {
         chmod(root, 0o755)
         XCTAssertEqual(code { try wire.sender(ME) }, "failed")

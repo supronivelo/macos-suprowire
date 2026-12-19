@@ -31,22 +31,28 @@ public enum SQLValue: Hashable, Sendable {
     }
 }
 
-struct SQLiteError: Error {}
+struct SQLiteError: Error {
+    let code: Int32
+    var cannotOpen: Bool { code & 0xff == SQLITE_CANTOPEN }
+}
 
 /// A read-only connection. Nothing in the Kit ever writes the pairing ledger.
 final class ReadOnlyDatabase {
     private var handle: OpaquePointer?
 
-    init(path: String, timeoutMilliseconds: Int32 = 1000) throws {
+    /// `immutable` reads the file without locks or a write-ahead log. The caller
+    /// has to check that it did not change meanwhile.
+    init(path: String, immutable: Bool = false, timeoutMilliseconds: Int32 = 1000) throws {
         var components = URLComponents()
         components.scheme = "file"
         components.percentEncodedPath = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
-        components.percentEncodedQuery = "mode=ro"
+        components.percentEncodedQuery = immutable ? "mode=ro&immutable=1" : "mode=ro"
         let uri = components.string ?? ""
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX
-        guard sqlite3_open_v2(uri, &handle, flags, nil) == SQLITE_OK else {
+        let opened = sqlite3_open_v2(uri, &handle, flags, nil)
+        guard opened == SQLITE_OK else {
             sqlite3_close(handle)
-            throw SQLiteError()
+            throw SQLiteError(code: opened)
         }
         sqlite3_busy_timeout(handle, timeoutMilliseconds)
     }
@@ -54,19 +60,21 @@ final class ReadOnlyDatabase {
     deinit { sqlite3_close(handle) }
 
     func execute(_ sql: String) throws {
-        guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else { throw SQLiteError() }
+        let result = sqlite3_exec(handle, sql, nil, nil, nil)
+        guard result == SQLITE_OK else { throw SQLiteError(code: result) }
     }
 
     func rows(_ sql: String, _ parameters: [Int64] = []) throws -> [[SQLValue]] {
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else { throw SQLiteError() }
+        let prepared = sqlite3_prepare_v2(handle, sql, -1, &statement, nil)
+        guard prepared == SQLITE_OK else { throw SQLiteError(code: prepared) }
         defer { sqlite3_finalize(statement) }
         for (n, p) in parameters.enumerated() { sqlite3_bind_int64(statement, Int32(n + 1), p) }
         var result: [[SQLValue]] = []
         while true {
             let step = sqlite3_step(statement)
             if step == SQLITE_DONE { break }
-            guard step == SQLITE_ROW else { throw SQLiteError() }
+            guard step == SQLITE_ROW else { throw SQLiteError(code: step) }
             var row: [SQLValue] = []
             for column in 0..<sqlite3_column_count(statement) {
                 switch sqlite3_column_type(statement, column) {

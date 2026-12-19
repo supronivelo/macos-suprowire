@@ -69,6 +69,14 @@ final class TestDatabase: @unchecked Sendable {
         XCTAssertEqual(sqlite3_step(statement), SQLITE_DONE)
     }
 
+    /// Like the client, remove the log with the last connection. The SQLite of
+    /// macOS keeps it by default.
+    func useClientJournal() {
+        exec("PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL")
+        var keep: Int32 = 0
+        sqlite3_file_control(handle, nil, SQLITE_FCNTL_PERSIST_WAL, &keep)
+    }
+
     func userVersion() -> Int {
         var statement: OpaquePointer?
         sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &statement, nil)

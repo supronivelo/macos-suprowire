@@ -50,7 +50,32 @@ enum Bindings {
         try require(isRegular(db.st_mode) && db.st_mode & 0o022 == 0)
         try require(directory.st_uid == db.st_uid && db.st_uid == getuid())
 
-        let conn = try ReadOnlyDatabase(path: path)
+        // The client keeps its ledger in WAL mode. The SQLite of macOS refuses to
+        // open such a file read-only while no process of the client has it open.
+        // Without a log the file itself is complete, so read it as it is and
+        // check that no checkpoint changed it meanwhile.
+        for attempt in 0..<5 {
+            do {
+                return try read(ReadOnlyDatabase(path: path), withOrigins: withOrigins)
+            } catch let error as SQLiteError where error.cannotOpen {
+                let before = try lstatInfo(path)
+                if access(path + "-wal", F_OK) != 0 {
+                    let ledger = Result { try read(ReadOnlyDatabase(path: path, immutable: true), withOrigins: withOrigins) }
+                    if sameFile(before, try lstatInfo(path)) { return try ledger.get() }
+                }
+                // A client opened or closed the ledger just now.
+                usleep(20_000 << UInt32(attempt))
+            }
+        }
+        throw WireError("failed")
+    }
+
+    private static func sameFile(_ a: stat, _ b: stat) -> Bool {
+        a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size
+            && mtimeSeconds(a) == mtimeSeconds(b) && ctimeNanoseconds(a) == ctimeNanoseconds(b)
+    }
+
+    private static func read(_ conn: ReadOnlyDatabase, withOrigins: Bool) throws -> Ledger {
         try conn.execute("PRAGMA trusted_schema=OFF")
         try conn.execute("BEGIN")
         defer { try? conn.execute("ROLLBACK") }
