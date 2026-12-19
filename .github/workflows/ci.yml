@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The SuproWire client release used by the integration job.
-  SUPROWIRE_VERSION: 2.4.0
+  SUPROWIRE_VERSION: 3.0.0
 
 jobs:
   macos:

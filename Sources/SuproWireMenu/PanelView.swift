@@ -12,6 +12,21 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Header(state: state, showMenu: showMenu)
+            if state.overview && state.outdated {
+                UpdateView(state: state)
+            } else {
+                content
+            }
+        }
+        .padding(14)
+        .frame(width: 405, alignment: .topLeading)
+        .background(KeyCatcher(state: state))
+        // The panel hides its title bar. Do not reserve room for it.
+        .ignoresSafeArea()
+    }
+
+    private var content: some View {
+        Group {
             if state.overview && state.showingAttention && state.query.isEmpty && state.hasAttentionContent {
                 AttentionView(state: state)
             }
@@ -33,11 +48,6 @@ struct PanelView: View {
                 ComposerView(state: state)
             }
         }
-        .padding(14)
-        .frame(width: 405, alignment: .topLeading)
-        .background(KeyCatcher(state: state))
-        // The panel hides its title bar. Do not reserve room for it.
-        .ignoresSafeArea()
     }
 
     private var listHeight: CGFloat {
@@ -183,7 +193,24 @@ private struct ReceiptRow: View {
     }
 }
 
-// MARK: Attention
+// MARK: Update
+
+/// All that the panel shows with an older client.
+private struct UpdateView: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        let t = state.strings
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: t.t("error.update_required")).fontWeight(.bold).foregroundStyle(Theme.warning)
+            Text(verbatim: t.t("updateHint")).fixedSize(horizontal: false, vertical: true)
+            ActionButton(title: t.t(state.loading ? "loading" : "updateCheck"), bordered: true) { state.refresh() }
+                .disabled(state.loading)
+        }
+    }
+}
+
+// MARK: Questions
 
 private struct AttentionView: View {
     @ObservedObject var state: AppState
@@ -353,9 +380,9 @@ private struct DirectoryView: View {
             case .connect: return total + 32
             case .person(let entry):
                 let row = Model.withActivity(entry.row, state.activityByPin, state.remoteUntil, state.activityClock)
-                let activity = Model.activity(row)
-                let reported = !activity.isEmpty && activity != "unknown"
-                return total + 29 + (reported && !Model.activityReason(row).isEmpty ? 17 : 0)
+                let step = Model.nextStep(row)
+                if !step.isEmpty { return total + 33 + 14 * CGFloat(min(3, step.count / 45 + 1)) }
+                return total + 29 + (Model.showsActivity(row) && !Model.activityReason(row).isEmpty ? 17 : 0)
             }
         }
     }
@@ -372,10 +399,9 @@ private struct ListingCell: View {
         case .namespace(let ns, let online, let total, let collapsed):
             HeadingRow(state: state, item: item, section: "", label: ns.uppercased(),
                        count: state.formatRatio(online, total), collapsed: collapsed, filtering: filtering)
-        case .section(let section, _, _, let total, let collapsed):
+        case .section(let section, _, _, _, let collapsed):
             HeadingRow(state: state, item: item, section: section, label: state.labels[section] ?? section,
-                       count: section == "automatic" ? state.strings.number(total) : nil,
-                       collapsed: collapsed, filtering: filtering)
+                       count: nil, collapsed: collapsed, filtering: filtering)
         case .connect(let ns):
             ActionButton(title: state.strings.t("connect"), icon: "+", color: Theme.wireBlue, leading: true,
                          highlighted: highlighted) { state.showPairing(ns) }
@@ -448,13 +474,15 @@ private struct AgentRowView: View {
         let diagnostic = Model.statusDetail(row)
         let activity = Model.activity(row)
         let reason = Model.activityReason(row)
-        let reported = !activity.isEmpty && activity != "unknown"
+        let nextStep = Model.nextStep(row)
+        let reported = Model.showsActivity(row)
         let activityLabel = activity.isEmpty ? "" : t.t(Model.activityKey(row))
         let reasonLabel = reason.isEmpty ? "" : t.t("reason." + reason)
         let activityDetail = [activityLabel, activity == "sleeping" ? t.t("activity.sleepingHint") : reasonLabel]
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        let stateColor = connection == "online" ? Theme.wireMint
-            : connection == "connecting" || row.state == "uncertain" ? Theme.warning : Theme.muted
+        let stateColor = connection == "needs_action" ? Theme.urgent
+            : Model.closed(row) ? Theme.warning
+            : Model.connected(row) ? Theme.wireMint : Theme.muted
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
@@ -468,16 +496,13 @@ private struct AgentRowView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if diagnostic == "desktop_blocked" && !reported {
-                    Text(verbatim: "⚠").foregroundStyle(Theme.warning)
-                }
                 if reported {
                     ActivityBadge(activity: activity, label: activityLabel)
                         .frame(maxWidth: 170, alignment: .trailing)
                 } else {
-                    Text(verbatim: t.t("state." + connection))
+                    Text(verbatim: t.t(Model.statusLabel(row)))
                         .font(.caption)
-                        .foregroundStyle(connection == "online" ? Theme.muted : stateColor)
+                        .foregroundStyle(connection == "needs_action" ? stateColor : Theme.muted)
                         .lineLimit(1)
                         .frame(maxWidth: 170, alignment: .trailing)
                 }
@@ -495,6 +520,16 @@ private struct AgentRowView: View {
                     .padding(.top, -3)
                     .padding(.bottom, 4)
             }
+            if !nextStep.isEmpty {
+                Text(verbatim: nextStep)
+                    .font(.caption)
+                    .foregroundStyle(Color.primary.opacity(0.87))
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 27)
+                    .padding(.top, -3)
+                    .padding(.bottom, 4)
+            }
         }
         .padding(.leading, 15)
         .padding(.trailing, 9)
@@ -505,8 +540,8 @@ private struct AgentRowView: View {
         .onTapGesture { if canPick { state.begin(entry.agent) } }
         .help(state.loading ? "" : tooltip(row, connection, diagnostic, activityDetail, canPick))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: [entry.agent, t.t("state." + connection), activityDetail,
-                                            diagnostic.isEmpty ? "" : t.t("state." + diagnostic)]
+        .accessibilityLabel(Text(verbatim: [entry.agent, t.t(Model.statusLabel(row)), activityDetail,
+                                            diagnostic.isEmpty ? "" : t.t("state." + diagnostic), nextStep]
             .filter { !$0.isEmpty }.joined(separator: " · ")))
         .accessibilityAddTraits(canPick ? .isButton : .isStaticText)
         .accessibilityAction { if canPick { state.begin(entry.agent) } }
@@ -518,12 +553,13 @@ private struct AgentRowView: View {
         let client = row.client == "codex" ? "Codex" : row.client == "claude" ? "Claude Code" : ""
         let detail = [client, Model.clean(row.project)].filter { !$0.isEmpty }.joined(separator: " · ")
         var text = entry.agent + "\n"
-            + t.t(entry.kind == "other" && connection == "online" ? "agent.elsewhere" : "agent." + entry.kind)
-            + " · " + t.t("state." + connection)
+            + t.t(entry.kind == "other" && Model.connected(row) ? "agent.elsewhere" : "agent." + entry.kind)
+            + " · " + t.t(Model.statusLabel(row))
         if !activityDetail.isEmpty { text += "\n" + activityDetail }
         if row.remote { text += "\n" + t.t("otherWorkspace") }
         if !detail.isEmpty { text += "\n" + detail }
         if !diagnostic.isEmpty { text += "\n" + t.t("state." + diagnostic) }
+        if !Model.nextStep(row).isEmpty { text += "\n" + Model.nextStep(row) }
         if row.creationType == "generated" { text += "\n" + t.t("generatedName") }
         if !canPick { text += "\n" + t.t("noRoute") }
         return text
@@ -555,7 +591,7 @@ private struct PairingView: View {
 
     var body: some View {
         let t = state.strings
-        let command = "suprowire connect --namespace " + state.pairing
+        let command = "suprowire connect --workspace " + state.pairing
         VStack(alignment: .leading, spacing: 12) {
             Text(verbatim: t.t("setupIntro", state.pairing)).fixedSize(horizontal: false, vertical: true)
             Text(verbatim: t.t("setupSteps")).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
@@ -595,8 +631,8 @@ private struct ComposerView: View {
                 PickerButton(state: state, options: state.sources, value: state.sender, prompt: t.t("pickSender"),
                              opens: .fromPicker) { state.chooseSender($0) }
             }
-            if state.waiting {
-                Text(verbatim: t.t("waiting")).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+            if !state.waitingKey.isEmpty {
+                Text(verbatim: t.t(state.waitingKey)).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 5) {
                 ForEach(["selection", "clipboard", "region"], id: \.self) { kind in
@@ -618,7 +654,7 @@ private struct ComposerView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.28)))
             if !state.sender.isEmpty {
-                Text(verbatim: t.t(Model.ownRemote(state.sender, state.recipient) ? "remoteReply" : "reply", state.sender))
+                Text(verbatim: t.t("reply", state.sender))
                     .font(.caption)
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)

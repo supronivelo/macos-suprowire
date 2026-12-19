@@ -3,7 +3,7 @@ import XCTest
 @testable import SuproWireKit
 
 /// A port of the plugin's `tests/integration.py`: temporary accounts on a
-/// loopback `suprowire-server`. Never touches configured chats. Skips unless
+/// loopback `suprowire-server` 3.0 or later. Never touches configured chats. Skips unless
 /// `suprowire` and `suprowire-server` are on PATH or in `$SUPROWIRE_BIN_DIR`.
 final class IntegrationTests: XCTestCase {
     var temp: TempDir!
@@ -39,14 +39,14 @@ final class IntegrationTests: XCTestCase {
                                              temporaryDirectory: root + "/tmp"))
         url = try startServer()
         let invite = try execute(["suprowire-server", "bootstrap", "team", "alice", "--url", url])
-        try cli("owner", ["enroll"], text: invite)
-        try cli("owner", ["register", "code", "--out", "code", "--visibility", "namespace"])
-        try cli("owner", ["register", "review", "--out", "review"])
-        try cli("owner", ["setup"])
-        let link = try cli("owner", ["namespace", "invite", "bob"])["link"]!.string!
-        try cli("bob", ["enroll"], text: link)
-        try cli("bob", ["register", "qa", "--out", "qa", "--visibility", "namespace"])
-        try cli("bob", ["register", "private", "--out", "private"])
+        try cli("owner", ["internal", "enroll"], text: invite)
+        try cli("owner", ["internal", "register", "code", "--out", "code", "--visibility", "shared"])
+        try cli("owner", ["internal", "register", "review", "--out", "review"])
+        try cli("owner", ["internal", "setup"])
+        let link = try cli("owner", ["workspace", "invite", "bob"])["link"]!.string!
+        try cli("bob", ["internal", "enroll"], text: link)
+        try cli("bob", ["internal", "register", "qa", "--out", "qa", "--visibility", "shared"])
+        try cli("bob", ["internal", "register", "private", "--out", "private"])
         thread = uuid4()
         try cli("code", ["connect"], extra: ["CODEX_THREAD_ID": thread])
     }
@@ -126,10 +126,13 @@ final class IntegrationTests: XCTestCase {
         let main = rows["alice/team/code"]!
         XCTAssertTrue(main.local && main.sender)
         XCTAssertEqual(main.client, "codex")
-        XCTAssertEqual(main.state, "waiting")
+        // No receiver runs here, so the client says what to do.
+        XCTAssertTrue(Wire.states.contains(main.state), main.state)
+        XCTAssertEqual(main.nextStep.isEmpty, main.state != "needs_action")
         let review = rows["alice/team/review"]!
         XCTAssertFalse(review.local || review.sender)
-        XCTAssertEqual(review.state, "registered")
+        XCTAssertEqual(review.state, "offline")
+        XCTAssertEqual(review.nextStep, "")
         let sender = main.agent + "@" + main.pin
         let qa = "bob/team/qa"
         XCTAssertEqual(Set(try wire.contactList(sender)), ["alice/team/review", qa])
@@ -165,12 +168,12 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: root + "/result.png")), PIXEL)
     }
 
-    func testDirectoryKeepsNamespacesSeparate() throws {
+    func testDirectoryKeepsWorkspacesSeparate() throws {
         let invite = try execute(["suprowire-server", "bootstrap", "studio", "alice", "--url", url])
-        try cli("studio", ["enroll"], text: invite)
-        try cli("studio", ["register", "code", "--out", "studio-code"])
-        try cli("studio", ["register", "review", "--out", "studio-review"])
-        try cli("studio", ["setup"])
+        try cli("studio", ["internal", "enroll"], text: invite)
+        try cli("studio", ["internal", "register", "code", "--out", "studio-code"])
+        try cli("studio", ["internal", "register", "review", "--out", "studio-review"])
+        try cli("studio", ["internal", "setup"])
         try cli("studio-code", ["connect"], extra: ["CLAUDE_CODE_SESSION_ID": uuid4()])
 
         let status = try wire.status()
@@ -195,17 +198,17 @@ final class IntegrationTests: XCTestCase {
         XCTAssertNil(partial.presence["alice/studio/review"])
     }
 
-    func testSameNamespaceOnTwoServersBlocksStaleDraft() throws {
-        if schema() == 6 { throw XCTSkip("Schema 6 only allows one server per namespace") }
+    func testSameWorkspaceOnTwoServersBlocksStaleDraft() throws {
+        XCTAssertEqual(schema(), 8)
         let before = try wire.directory()
         let sender = before.routes.keys.first!
         XCTAssertTrue(before.routes[sender]!.contains("bob/team/qa"))
         let other = ["SUPROWIRE_DB": root + "/other.sqlite3"]
         let second = try startServer(other)
         let invite = try execute(["suprowire-server", "bootstrap", "team", "alice", "--url", second], extra: other)
-        try cli("other-owner", ["enroll"], text: invite)
-        try cli("other-owner", ["register", "code", "--out", "other-code"])
-        try cli("other-owner", ["setup"])
+        try cli("other-owner", ["internal", "enroll"], text: invite)
+        try cli("other-owner", ["internal", "register", "code", "--out", "other-code"])
+        try cli("other-owner", ["internal", "setup"])
         let overlap = try wire.directory()
         XCTAssertEqual(overlap.ambiguous, ["team"])
         XCTAssertFalse(overlap.partial)
@@ -219,7 +222,7 @@ final class IntegrationTests: XCTestCase {
 
     func testTeammatePresenceFollowsRemoteReceiver() throws {
         let remote = ["SUPROWIRE_STATE_DIR": root + "/bob-state", "CLAUDE_CODE_SESSION_ID": uuid4()]
-        try cli("bob", ["register", "remote", "--out", "remote", "--visibility", "namespace"], extra: remote)
+        try cli("bob", ["internal", "register", "remote", "--out", "remote", "--visibility", "shared"], extra: remote)
         try cli("remote", ["connect"], extra: remote)
 
         func waitFor(_ expected: String) throws {
@@ -238,15 +241,7 @@ final class IntegrationTests: XCTestCase {
         }
 
         try waitFor("offline")
-        let receiver = Process()
-        receiver.executableURL = URL(fileURLWithPath: root + "/suprowire")
-        receiver.arguments = ["monitor"]
-        receiver.currentDirectoryURL = URL(fileURLWithPath: root)
-        receiver.environment = env.merging(remote) { $1 }
-        receiver.standardInput = FileHandle.nullDevice
-        receiver.standardOutput = FileHandle.nullDevice
-        receiver.standardError = FileHandle.nullDevice
-        try receiver.run()
+        let receiver = try monitor(remote)
         defer { if receiver.isRunning { receiver.terminate(); receiver.waitUntilExit() } }
         try waitFor("online")
         receiver.terminate()
@@ -254,11 +249,67 @@ final class IntegrationTests: XCTestCase {
         try waitFor("offline")
     }
 
+    /// The receiver of an open Claude Code chat.
+    func monitor(_ extra: [String: String]) throws -> Process {
+        let receiver = Process()
+        receiver.executableURL = URL(fileURLWithPath: root + "/suprowire")
+        receiver.arguments = ["internal", "monitor"]
+        receiver.currentDirectoryURL = URL(fileURLWithPath: root)
+        receiver.environment = env.merging(extra) { $1 }
+        receiver.standardInput = FileHandle.nullDevice
+        receiver.standardOutput = FileHandle.nullDevice
+        receiver.standardError = FileHandle.nullDevice
+        try receiver.run()
+        return receiver
+    }
+
+    func testLocalChatStatesAndActivityFollowTheClient() throws {
+        let session = ["CLAUDE_CODE_SESSION_ID": uuid4()]
+        try cli("review", ["connect"], extra: session)
+        func review() throws -> StatusRow { try XCTUnwrap(try wire.status().agents.first { $0.agent == "alice/team/review" }) }
+        func waitFor(_ expected: Set<String>) throws -> StatusRow {
+            let deadline = Date().addingTimeInterval(10)
+            while true {
+                let row = try review()
+                if expected.contains(row.state) || Date() >= deadline {
+                    XCTAssertTrue(expected.contains(row.state), "\(row)")
+                    return row
+                }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+        }
+
+        let before = try review()
+        XCTAssertTrue(before.local && before.sender)
+        XCTAssertEqual(before.client, "claude")
+        XCTAssertNotEqual(before.state, "ready")
+        let receiver = try monitor(session)
+        defer { if receiver.isRunning { receiver.terminate(); receiver.waitUntilExit() } }
+        let open = try waitFor(["ready", "online", "needs_action"])
+        XCTAssertEqual(open.nextStep.isEmpty, open.state != "needs_action")
+        let pins = try wire.activity()
+        XCTAssertTrue(Set(pins.keys).isSubset(of: Set(try wire.status().agents.filter(\.local).map(\.pin))), "\(pins)")
+
+        let until = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))
+        try cli("review", ["pause", "--until", until], extra: session)
+        XCTAssertEqual(try waitFor(["paused"]).nextStep, "")
+        XCTAssertEqual(try wire.directory().agents.first { $0.agent == "alice/team/review" }?.state, "paused")
+        try cli("review", ["resume"], extra: session)
+        _ = try waitFor([open.state])
+    }
+
+    func testThePairingCommandOfThePanelAddsASender() throws {
+        // The panel shows the command for a workspace without a local chat.
+        let chat = ["CLAUDE_CODE_SESSION_ID": uuid4()]
+        let paired = try JSON.parse(try execute(["suprowire", "connect", "--workspace", "team", "--name", "panel"], extra: chat)).object!
+        XCTAssertEqual(paired["agent"]?.string, "alice/team/panel")
+        let row = try XCTUnwrap(try wire.status().agents.first { $0.agent == "alice/team/panel" })
+        XCTAssertTrue(row.local && row.sender)
+        XCTAssertEqual(row.client, "claude")
+    }
+
     func testLocalAttentionOpensTheOriginalChatWithoutResolving() throws {
         XCTAssertEqual(try wire.attention(details: true), AttentionResult(count: 0, questions: []))
-        let version = try execute(["suprowire", "--version"]).split(separator: " ")[1].split(separator: "-")[0]
-        let parts = version.split(separator: ".").compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        if parts.count == 3 && (parts[0], parts[1], parts[2]) < (2, 1, 0) { return }
 
         // Never launch a real desktop application, notification or chat.
         for opener in ["xdg-open", "open"] {
@@ -272,7 +323,7 @@ final class IntegrationTests: XCTestCase {
         }
         let mcp = Process()
         mcp.executableURL = URL(fileURLWithPath: root + "/suprowire")
-        mcp.arguments = ["mcp", "--paired", "codex"]
+        mcp.arguments = ["internal", "mcp", "--paired", "codex"]
         mcp.currentDirectoryURL = URL(fileURLWithPath: root)
         mcp.environment = env.merging(["SUPROWIRE_DND": "1"]) { $1 }
         let input = Pipe(), output = Pipe()
@@ -318,8 +369,8 @@ final class IntegrationTests: XCTestCase {
         XCTAssertTrue(try wire.openQuestion(row.id))
         XCTAssertEqual(try String(contentsOfFile: root + "/destination", encoding: .utf8), "codex://threads/\(thread)")
         XCTAssertEqual(try wire.attention(details: true).questions, [row])
-        try call("tools/call", ["_meta": ["threadId": thread], "name": "suprowire_attention_resolve",
-                                "arguments": ["id": row.id]], 4)
+        try call("tools/call", ["_meta": ["threadId": thread], "name": "suprowire_questions",
+                                "arguments": ["action": "resolve", "id": row.id]], 4)
         XCTAssertEqual(try wire.attention(details: true), AttentionResult(count: 0, questions: []))
         XCTAssertNotEqual(code { try wire.openQuestion(row.id) }, "ok")
         ask["arguments"] = ["question": "Private detail", "host_only": true]

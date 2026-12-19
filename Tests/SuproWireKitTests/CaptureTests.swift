@@ -138,6 +138,18 @@ final class StringsTests: XCTestCase {
         }
     }
 
+    func testTextsUseTheVocabularyOfSuproWire3() {
+        let retired = ["en": ["namespace", "device", "attention", "decision", "automatic", "invitation"],
+                       "cs": ["namespace", "zařízení", "automatick", "pozvánk", "rozhodnut"]]
+        for lang in Strings.languages {
+            for (key, value) in Strings.catalog(lang) {
+                for word in retired[lang]! { XCTAssertFalse(value.lowercased().contains(word), "\(lang) \(key): \(value)") }
+            }
+        }
+        XCTAssertEqual(Strings(language: "en").t("error.update_required"), "Update SuproWire to 3.0")
+        XCTAssertEqual(Strings(language: "cs").t("error.update_required"), "Aktualizuj SuproWire na 3.0")
+    }
+
     func testSubstitutionAndFallback() {
         let cs = Strings(language: "cs")
         XCTAssertEqual(cs.t("tooltip", "3/4", "1/1"), "SuproWire · 3/4 online\nNa tomto počítači 1/1\nPravým tlačítkem nebo s ⌥ hledat")

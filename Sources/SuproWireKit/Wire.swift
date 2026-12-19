@@ -22,12 +22,13 @@ public struct ActivityReport: Equatable, Sendable {
     public let activityReason: String
 }
 
-/// One row of `suprowire status`, filtered to known values.
+/// One chat of `suprowire status --json`, filtered to known values.
 public struct StatusRow: Equatable, Sendable {
     public var agent: String
     public var client: String
     public var state: String
-    public var route: String
+    /// What to do about `needs_action`, in the client's words. Empty otherwise.
+    public var nextStep: String
     public var project: String
     public var local: Bool
     public var sender: Bool
@@ -35,9 +36,9 @@ public struct StatusRow: Equatable, Sendable {
     public var creationType: String?
 
     public init(agent: String, client: String = "unknown", state: String = "unknown",
-                route: String = "unverified", project: String = "", local: Bool = false,
+                nextStep: String = "", project: String = "", local: Bool = false,
                 sender: Bool = false, pin: String = "", creationType: String? = nil) {
-        self.agent = agent; self.client = client; self.state = state; self.route = route
+        self.agent = agent; self.client = client; self.state = state; self.nextStep = nextStep
         self.project = project; self.local = local; self.sender = sender; self.pin = pin
         self.creationType = creationType
     }
@@ -45,7 +46,7 @@ public struct StatusRow: Equatable, Sendable {
     var json: JSON {
         var pairs: [(String, JSON)] = [
             ("agent", .string(agent)), ("client", .string(client)), ("state", .string(state)),
-            ("route", .string(route)), ("project", .string(project)), ("local", .bool(local)),
+            ("next_step", .string(nextStep)), ("project", .string(project)), ("local", .bool(local)),
             ("sender", .bool(sender)), ("pin", .string(pin)),
         ]
         if let creationType { pairs.append(("creation_type", .string(creationType))) }
@@ -137,15 +138,8 @@ struct Shared: Equatable, Sendable {
 /// A port of the plugin's `wire.py` bridge: the only code that talks to the
 /// CLI and the pairing ledger. Output is untrusted until it passes these checks.
 public final class Wire: @unchecked Sendable {
-    public static let states: Set<String> = [
-        "online", "offline", "registered", "reconnecting", "connecting", "waiting",
-        "off", "paused", "disabled", "uncertain", "replies_only", "unknown",
-        "missing_codex", "codex_unavailable",
-    ]
-    public static let routesKnown: Set<String> = [
-        "queue_ready", "desktop_ready", "monitor_unverified", "desktop_waiting",
-        "desktop_blocked", "unverified",
-    ]
+    /// The five states people see. Anything else is shown as unknown.
+    public static let states = ["ready", "online", "offline", "paused", "needs_action"]
     public static let activities = ["working", "idle", "sleeping", "waiting", "problem"]
     public static let reasons = ["thread_unavailable", "model_error", "host_unavailable", "approval", "input", "not_loaded"]
 
@@ -163,7 +157,6 @@ public final class Wire: @unchecked Sendable {
     var snapshotHook: ((_ withOrigins: Bool) throws -> (StatusSummary, [String: Binding?], Origins?, [String: Shared]))?
     var contactsHook: ((Binding, Double) throws -> Contacts)?
     var remoteContactsHook: ((Binding, Double) throws -> (Contacts, Bool, Int))?
-    var desktopSupportedHook: ((Double) -> Bool?)?
     var screenshotHook: ((String) throws -> String)?
     var binaryHook: (() throws -> Void)?
 
@@ -182,11 +175,6 @@ public final class Wire: @unchecked Sendable {
         if let binaryHook { try binaryHook() } else { _ = try client.binary() }
     }
 
-    func desktopSupported(_ timeout: Double = 1) -> Bool? {
-        if let desktopSupportedHook { return desktopSupportedHook(timeout) }
-        return client.desktopSupported(timeout: timeout)
-    }
-
     var databaseExists: Bool { FileManager.default.fileExists(atPath: environment.database) }
 
     // MARK: Text
@@ -202,22 +190,12 @@ public final class Wire: @unchecked Sendable {
         return Address.namespace(target) != main.namespace && Address.owner(target) == Address.owner(main.agent)
     }
 
-    // MARK: Attention
+    // MARK: Questions
 
     /// The CLI owns the durable queue. Never consult a server or a pairing profile.
     public func attention(details: Bool) throws -> AttentionResult {
-        let rows: JSON?
-        do {
-            rows = try client.client(["attention", "list"], timeout: 3)["questions"]
-        } catch let error as WireError {
-            // Probe only after a rejection. A successful poll needs one CLI process,
-            // and an older client can start returning questions on its very next poll.
-            if error.code == "failed", client.supports((2, 1, 0)) == false {
-                return AttentionResult(count: 0, questions: [])
-            }
-            throw error
-        }
-        guard let list = rows?.array, list.count <= maxRows else { throw WireError("failed") }
+        guard let list = try client.client(["questions", "list"], timeout: 3)["questions"]?.array,
+              list.count <= maxRows else { throw WireError("failed") }
         var questions: [Question] = []
         var seen = Set<String>()
         for row in list {
@@ -248,7 +226,7 @@ public final class Wire: @unchecked Sendable {
     public func openQuestion(_ id: String) throws -> Bool {
         try require(Address.uuid(id), "invalid")
         // The CLI resolves the local destination. Never accept a command, URL or path here.
-        guard let opened = try client.client(["attention", "open", id], timeout: 5)["opened"]?.bool else {
+        guard let opened = try client.client(["questions", "open", id], timeout: 5)["opened"]?.bool else {
             throw WireError("failed")
         }
         return opened
@@ -297,14 +275,15 @@ public final class Wire: @unchecked Sendable {
         if let snapshotHook { return try snapshotHook(withOrigins) }
         try checkBinary()
         guard databaseExists else { return (StatusSummary(agents: []), [:], withOrigins ? Origins() : nil, [:]) }
-        let overview = try client.client(["status"])
+        let overview = try client.client(["status", "--json"])
+        try require(overview["schema"] == .int(3), "schema")
         let unavailableValue = overview["unavailable_accounts"] ?? .int(0)
         guard let unavailable = unavailableValue.int, (0...Int64(maxRows)).contains(unavailable) else {
             throw WireError("failed")
         }
-        guard let rows = overview["bindings"]?.array, rows.count <= maxRows else { throw WireError("failed") }
+        guard let rows = overview["chats"]?.array, rows.count <= maxRows else { throw WireError("failed") }
         var ledger = try Bindings.read(environment, withOrigins: withOrigins)
-        // Status can predate our read transaction. The CLI marks namespaces
+        // Status can predate our read transaction. The CLI marks workspaces
         // shared by multiple organizations with a server on every affected row.
         var objects: [(String, JSONObject)] = []
         for row in rows {
@@ -325,19 +304,19 @@ public final class Wire: @unchecked Sendable {
             if host != "codex" && host != "claude" { host = "unknown" }
             var state = row["state"]?.string ?? ""
             if !Wire.states.contains(state) { state = "unknown" }
-            var route = row["route"]?.string ?? ""
-            if state != "online" || !Wire.routesKnown.contains(route) { route = "unverified" }
+            // The only free text from the CLI in the directory. Show it as plain text.
+            let step = state == "needs_action" && row.has("next_step")
+                ? PyText.prefix(try Wire.displayText(row["next_step"]), 400) : ""
             let rawProject = row["project"]?.string
             let local = rawProject != nil && row.has("current")
             let project = local
                 ? PyText.filter(PyText.prefix(rawProject!, 80)) { PyText.isPrintable($0) && !"<>&".unicodeScalars.contains($0) }
                 : ""
             let main = ledger.main(agent)
-            let eligible = local && main != nil && host == main!.host && !(row["replies_only"]?.truthy ?? false)
-                && !["disabled", "off", "replies_only"].contains(state)
-            var item = StatusRow(agent: agent, client: host, state: state, route: route, project: project,
+            let eligible = local && main != nil && host == main!.host
+            var item = StatusRow(agent: agent, client: host, state: state, nextStep: step, project: project,
                                  local: local, sender: eligible, pin: eligible ? main!.pin : "")
-            if let origin = row["creation_type"]?.string, ["manual", "generated", "automatic"].contains(origin) {
+            if let origin = row["creation_type"]?.string, ["manual", "generated"].contains(origin) {
                 item.creationType = origin
             }
             if !local, collectReports, let report = Wire.shared(row) { reports[agent] = report }
@@ -397,7 +376,8 @@ public final class Wire: @unchecked Sendable {
     }
 
     public func contactList(_ reference: String) throws -> [String] {
-        try contacts(sender(reference)).addresses
+        try client.requireSupported()
+        return try contacts(sender(reference)).addresses
     }
 
     static func checkedContacts(_ main: Binding, _ identity: JSONObject, remote: Bool) throws -> Contacts {
@@ -509,17 +489,12 @@ public final class Wire: @unchecked Sendable {
 
         // The same recipient name can occur in two organizations, even when
         // neither workspace has a local profile. Collect both before publishing.
-        let left = deadline - Date().timeIntervalSinceReferenceDate
-        var supported: Bool? = false
-        if !routes.isEmpty && (origins.count > maxRows || left <= 0) {
-            // Never use a partial organization index to resolve remote recipients.
-            partial = true
-        } else if !routes.isEmpty {
-            supported = desktopSupported(min(1, left))
-            if supported == nil { partial = true }
-        }
+        let reachable = !routes.isEmpty && origins.count <= maxRows
+            && deadline > Date().timeIntervalSinceReferenceDate
+        // Never use a partial organization index to resolve remote recipients.
+        if !routes.isEmpty && !reachable { partial = true }
         var ambiguous = summary.ambiguous
-        if supported == true {
+        if reachable {
             let native = Set(routes.pairs.flatMap(\.1))
             var hidden = Set(summary.ambiguous)
             let localSpaces = Set(origins.values.keys)
@@ -630,12 +605,11 @@ public final class Wire: @unchecked Sendable {
         let hasContent = !PyText.strip(text).isEmpty || (screenshot != nil && text.isEmpty)
         try require(text.utf16.count <= 16000 && !text.unicodeScalars.contains("\0") && hasContent, "message")
         let remote: String? = Address.namespace(reference) != Address.namespace(target) ? target : nil
+        // An older client also has an older ledger. Ask for the update first.
+        try client.requireSupported()
         let main = try sender(reference, remote: remote)
         var args: [String]
         if let remote {
-            let supported = desktopSupported(1)
-            try require(supported != nil, "version_check")
-            try require(supported == true, "version_required")
             try require(try remoteContacts(main).0.contains(remote), "recipient")
             args = ["desktop", main.generation, "send", target, "--from", main.agent]
         } else {
@@ -655,16 +629,9 @@ public final class Wire: @unchecked Sendable {
             let result = try client.client(args, body: body, timeout: 35)
             guard let message = result["message"]?.object, Address.uuid(message["id"]) else { throw WireError() }
             try require(message["recipient"]?.string == target)
-            let author = message["sender"]?.string
-            if remote != nil {
-                // New Cloud conversations use the selected main address. An
-                // earlier client or a retry can still return a private route.
-                try require(result["source"]?.string == main.agent && (author == main.agent || (
-                    Wire.ownRemote(main, author) && Address.namespace(author!) == Address.namespace(target)
-                        && author != target)))
-            } else {
-                try require(author == main.agent)
-            }
+            // Every message leaves from the selected main address, also to another workspace.
+            try require(message["sender"]?.string == main.agent)
+            if remote != nil { try require(result["source"]?.string == main.agent) }
             preferences.remember(Address.namespace(target), main.agent + "@" + main.pin)
             return message["id"]!.string!
         } catch let error as WireError where error.rejected {
@@ -680,6 +647,7 @@ public final class Wire: @unchecked Sendable {
     /// saved → delivered → read → replied, for the exact message.
     public func delivery(_ reference: String, message id: String, remote: String? = nil) throws -> String {
         try require(Address.uuid(id), "invalid")
+        try client.requireSupported()
         let main = try sender(reference, remote: remote)
         let data: JSONObject
         if let remote {

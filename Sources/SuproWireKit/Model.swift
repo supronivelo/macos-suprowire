@@ -6,31 +6,32 @@ public struct AgentRow: Equatable, Sendable {
     public var agent: String
     public var client: String?
     public var state: String?
-    public var route: String?
+    /// What to do about `needs_action`. Untrusted text from the client.
+    public var nextStep: String?
     public var project: String?
     public var local = false
     public var sender = false
     public var pin: String?
     public var creationType: String?
-    /// A contact reached through a verified route in the same namespace.
+    /// A contact reached through a verified route in the same workspace.
     public var team = false
-    /// The owner's address in another workspace, reached through a Cloud grant.
+    /// The owner's address in another workspace of the same organization.
     public var remote = false
     public var activity: String?
     public var activityReason: String?
 
-    public init(agent: String, client: String? = nil, state: String? = nil, route: String? = nil,
+    public init(agent: String, client: String? = nil, state: String? = nil, nextStep: String? = nil,
                 project: String? = nil, local: Bool = false, sender: Bool = false, pin: String? = nil,
                 creationType: String? = nil, team: Bool = false, remote: Bool = false,
                 activity: String? = nil, activityReason: String? = nil) {
-        self.agent = agent; self.client = client; self.state = state; self.route = route
+        self.agent = agent; self.client = client; self.state = state; self.nextStep = nextStep
         self.project = project; self.local = local; self.sender = sender; self.pin = pin
         self.creationType = creationType; self.team = team; self.remote = remote
         self.activity = activity; self.activityReason = activityReason
     }
 
     public init(_ row: StatusRow) {
-        self.init(agent: row.agent, client: row.client, state: row.state, route: row.route,
+        self.init(agent: row.agent, client: row.client, state: row.state, nextStep: row.nextStep,
                   project: row.project, local: row.local, sender: row.sender, pin: row.pin,
                   creationType: row.creationType)
     }
@@ -95,12 +96,12 @@ public enum ListingItem: @unchecked Sendable {
 
 /// A 1:1 port of the plugin's `Model.js`.
 public enum Model {
-    public static let sections = ["local", "other", "team", "automatic"]
+    public static let sections = ["local", "other", "team"]
 
     public static func address(_ value: String?) -> Bool { value.map(Address.valid) ?? false }
     public static func namespaceOf(_ agent: String) -> String { Address.namespace(agent) }
 
-    /// Keep the panel usable even when many organizations share namespace names.
+    /// Keep the panel usable even when many organizations share workspace names.
     public static func hiddenNames(_ names: [String]?) -> String {
         guard let names else { return "" }
         let valid = names.prefix(512).filter(Address.isName)
@@ -126,22 +127,15 @@ public enum Model {
         return String(view)
     }
 
-    public static func ready(_ row: AgentRow) -> Bool {
-        row.state == "online" && (row.route == "queue_ready" || row.route == "desktop_ready")
-    }
+    /// Mail reaches the chat at once.
+    public static func ready(_ row: AgentRow) -> Bool { row.state == "ready" }
 
-    public static func connected(_ row: AgentRow) -> Bool {
-        row.state == "online" || row.state == "replies_only"
-    }
+    /// The computer is connected. The chat itself can be closed.
+    public static func connected(_ row: AgentRow) -> Bool { ready(row) || row.state == "online" }
 
+    /// One of the client's five states, or unknown for a contact without one.
     public static func status(_ row: AgentRow) -> String {
-        if connected(row) { return "online" }
-        if row.state == "paused" { return "paused" }
-        if ["connecting", "reconnecting", "waiting"].contains(row.state ?? "") { return "connecting" }
-        if ["offline", "off", "disabled", "registered", "missing_codex", "codex_unavailable"].contains(row.state ?? "") {
-            return "offline"
-        }
-        return "unknown"
+        Wire.states.contains(row.state ?? "") ? row.state! : "unknown"
     }
 
     /// Absolute expiry times for shared remote activity.
@@ -199,22 +193,39 @@ public enum Model {
         }
     }
 
-    /// Keep the receiver's diagnostic state separate from the connection label.
+    /// The state label gives way to a useful activity report. An idle or sleeping
+    /// report says nothing new about a closed chat, whose mail waits.
+    public static func showsActivity(_ row: AgentRow) -> Bool {
+        let signal = activity(row)
+        if signal.isEmpty || signal == "unknown" { return false }
+        return !(closed(row) && ["idle", "sleeping"].contains(signal))
+    }
+
+    /// Only a chat on this computer is known to be closed. The server reports
+    /// other addresses as online without saying whether their chat is open.
+    public static func closed(_ row: AgentRow) -> Bool { row.local && row.state == "online" }
+
+    /// The text key of the state, with the client's wording for a closed chat.
+    public static func statusLabel(_ row: AgentRow) -> String {
+        "state." + status(row) + (closed(row) ? "_closed" : "")
+    }
+
+    /// A short explanation to add to the state label.
     public static func statusDetail(_ row: AgentRow) -> String {
-        if row.team || row.remote { return row.state == "unknown" ? "unavailable" : "" }
-        if row.local && row.state == "online" {
-            // A cached route check can predate the latest host observation.
-            if row.route == "desktop_blocked" {
-                return ["working", "waiting", "idle"].contains(activity(row)) ? "" : "desktop_blocked"
-            }
-            if activity(row) == "problem" && ["thread_unavailable", "host_unavailable"].contains(activityReason(row)) {
-                return ""
-            }
-            return ready(row) ? "ready" : "unverified"
-        }
-        let details = ["replies_only", "off", "disabled", "registered", "reconnecting", "waiting",
-                       "uncertain", "missing_codex", "codex_unavailable"]
-        return details.contains(row.state ?? "") ? row.state! : ""
+        if closed(row) { return "closed" }
+        return (row.team || row.remote) && status(row) == "unknown" ? "unavailable" : ""
+    }
+
+    /// The client's advice is shown with `needs_action` only.
+    public static func nextStep(_ row: AgentRow) -> String {
+        row.state == "needs_action" ? row.nextStep ?? "" : ""
+    }
+
+    /// Why a message to this recipient will wait, or an empty key.
+    public static func waitingKey(_ row: AgentRow?) -> String {
+        guard let row else { return "" }
+        if closed(row) { return "waiting.closed" }
+        return row.state == "offline" ? "waiting" : row.state == "paused" ? "waiting.paused" : ""
     }
 
     public static func senderKey(_ row: AgentRow?) -> String {
@@ -251,7 +262,7 @@ public enum Model {
     /// Keep a confirmed refusal when the draft closes before the response arrives.
     public static func failedReceipt(_ error: String?) -> String {
         let known = ["sender_unavailable", "quota", "read_only", "permission", "recipient",
-                     "rejected", "check_failed", "receiver_upgrade", "version_check", "version_required",
+                     "rejected", "check_failed", "receiver_upgrade", "version_check", "update_required",
                      "sender", "ambiguous", "screenshot", "message", "missing", "schema"]
         guard let error, known.contains(error) else { return "uncertain" }
         return "error." + error
@@ -289,7 +300,7 @@ public enum Model {
             // Shared activity is optional and can only decorate an existing online
             // address. Rebuilding without a current report clears any previous signal.
             if !row.local {
-                let signal = row.state == "online" ? activities?[row.agent] : nil
+                let signal = connected(row) ? activities?[row.agent] : nil
                 let shared = knownActivity(signal)
                 if shared || row.activity != nil || row.activityReason != nil {
                     row.activityReason = nil
@@ -325,10 +336,7 @@ public enum Model {
             let entry = entries[target] ?? add(AgentRow(
                 agent: target, state: state == "online" || state == "offline" ? state : "unknown",
                 team: !across, remote: across))
-            if across {
-                if entry.row.creationType == "automatic" || entry.row.state == "replies_only" { return }
-                if let first = entry.sources.first, namespaceOf(first) == entry.ns { return }
-            }
+            if across, let first = entry.sources.first, namespaceOf(first) == entry.ns { return }
             if !entry.sources.contains(row.agent) { entry.sources.append(row.agent) }
             byNamespace[entry.ns]!.reachable = true
         }
@@ -339,11 +347,10 @@ public enum Model {
             guard !key.isEmpty, let routes else { continue }
             for target in allowed(routes[key], row.agent) { link(row, target, across: false) }
         }
-        // Only a separate Cloud grant can add remote destinations. Prefer direct contacts.
+        // Only the client's own list can add remote destinations. Prefer direct contacts.
         for row in agents {
             let key = senderKey(row)
             guard !key.isEmpty, let targets = remote?[key] else { continue }
-            if row.creationType == "automatic" || row.state == "replies_only" { continue }
             for target in targets.prefix(512) {
                 if let target, ownRemote(row.agent, target) { link(row, target, across: true) }
             }
@@ -383,9 +390,9 @@ public enum Model {
         var result: [ListingItem] = []
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         for group in groups {
-            var bySection: [String: [Entry]] = ["local": [], "other": [], "team": [], "automatic": []]
+            var bySection: [String: [Entry]] = ["local": [], "other": [], "team": []]
             for person in group.people {
-                let section = person.row.creationType == "automatic" ? "automatic" : person.kind
+                let section = person.kind
                 if q.isEmpty || person.search.contains(q) || (labels?[section]?.lowercased().contains(q) ?? false) {
                     bySection[section, default: []].append(person)
                 }
@@ -400,7 +407,7 @@ public enum Model {
                 let people = bySection[section] ?? []
                 if people.isEmpty { continue }
                 let foldKey = section + "/" + ns
-                let hidden = q.isEmpty && (folded[foldKey] ?? (section == "automatic"))
+                let hidden = q.isEmpty && (folded[foldKey] ?? false)
                 result.append(.section(section: section, ns: ns, foldKey: foldKey, total: people.count, collapsed: hidden))
                 if !hidden { result += people.map(ListingItem.person) }
             }

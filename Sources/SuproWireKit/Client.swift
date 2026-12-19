@@ -34,6 +34,10 @@ public let desktopRejections: [Int32: String] = [
 
 /// Runs the installed `suprowire` binary. A port of `output()` and `client()`.
 public final class Client: @unchecked Sendable {
+    /// The first release with the interface this app reads. An older client is
+    /// asked for its version and for nothing else.
+    public static let minimumVersion = (3, 0, 0)
+
     public typealias Output = @Sendable (_ args: [String], _ body: [UInt8], _ timeout: Double) throws -> Data
 
     public let environment: Environment
@@ -41,6 +45,16 @@ public final class Client: @unchecked Sendable {
     public var outputHook: Output?
     /// Test seam that replaces `client()`, like `patch.object(wire, "client")`.
     public var clientHook: (@Sendable (_ args: [String], _ body: [UInt8], _ timeout: Double) throws -> JSONObject)?
+
+    /// How long an older client is believed before its version is read again.
+    var recheckSeconds: Double = 60
+    private struct Checked {
+        let binary: String
+        let supported: Bool
+        let at: TimeInterval
+    }
+    private let gate = NSLock()
+    private var checked: Checked?
 
     public init(environment: Environment = .current) {
         self.environment = environment
@@ -51,8 +65,14 @@ public final class Client: @unchecked Sendable {
         return exe
     }
 
-    /// Budget each child independently, including pipe I/O in directory workers.
+    /// Every command passes the version check first.
     public func output(_ args: [String], body: [UInt8] = [], timeout: Double = 12) throws -> Data {
+        try requireSupported()
+        return try run(args, body: body, timeout: timeout)
+    }
+
+    /// Budget each child independently, including pipe I/O in directory workers.
+    private func run(_ args: [String], body: [UInt8] = [], timeout: Double) throws -> Data {
         if let outputHook { return try outputHook(args, body, timeout) }
         let exe = try binary()
         let result: (output: Data, status: Int32, unwritten: Int)
@@ -64,11 +84,10 @@ public final class Client: @unchecked Sendable {
         } catch {
             throw WireError("failed")
         }
-        // Clap rejects this fixed, argument-free subcommand with exit 2 on
-        // older clients. Runtime failures must keep polling.
-        if result.status == 2 && args == ["activity"] {
-            throw WireError("activity_unsupported")
-        }
+        // The client rejects an unknown command or option with exit 2. Read the
+        // version again before the next command, in case a wrapper on PATH now
+        // starts a different client.
+        if result.status == 2 { forgetVersion() }
         if let code = desktopRejections[result.status], args.count >= 3,
            args[0] == "desktop", args[2] == "send" {
             throw WireError(code, rejected: true)
@@ -84,14 +103,47 @@ public final class Client: @unchecked Sendable {
         return object
     }
 
-    /// False for a known older client, nil if the probe failed.
-    public func supports(_ minimum: (Int, Int, Int), timeout: Double = 1) -> Bool? {
-        guard let data = try? output(["--version"], timeout: timeout) else { return nil }
-        return Client.versionAtLeast(data, minimum)
+    /// Throws `update_required` for an older client and `version_check` if the
+    /// version cannot be read. A supported version holds until the binary
+    /// changes, so a poll normally starts one process.
+    func requireSupported() throws {
+        if clientHook != nil { return }
+        gate.lock()
+        defer { gate.unlock() }
+        let binary = binaryStamp()
+        let now = ProcessInfo.processInfo.systemUptime
+        if let checked, checked.binary == binary, checked.supported || now - checked.at < recheckSeconds {
+            if checked.supported { return }
+            throw WireError("update_required")
+        }
+        checked = nil
+        let version: Data
+        do {
+            version = try run(["--version"], timeout: 3)
+        } catch let error as WireError where error.code == "missing" {
+            throw error
+        } catch {
+            throw WireError("version_check")
+        }
+        guard let supported = Client.versionAtLeast(version, Client.minimumVersion) else {
+            throw WireError("version_check")
+        }
+        checked = Checked(binary: binary, supported: supported, at: now)
+        try require(supported, "update_required")
     }
 
-    public func desktopSupported(timeout: Double = 1) -> Bool? {
-        supports((1, 7, 0), timeout: timeout)
+    /// Read the version again before the next command.
+    public func forgetVersion() {
+        gate.lock()
+        checked = nil
+        gate.unlock()
+    }
+
+    /// Identifies the file behind the command, so an update is noticed at once.
+    private func binaryStamp() -> String {
+        var info = stat()
+        guard let exe = environment.suprowire(), stat(exe, &info) == 0 else { return "" }
+        return "\(exe)|\(info.st_dev)|\(info.st_ino)|\(info.st_size)|\(ctimeNanoseconds(info))"
     }
 
     static func versionAtLeast(_ data: Data, _ minimum: (Int, Int, Int)) -> Bool? {

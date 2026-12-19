@@ -8,6 +8,7 @@ import Glibc
 /// Private preferences for the directory and successful sender pairings.
 /// A port of `preferences.py`, stored in `~/Library/Application Support/SuproWire`.
 public final class Preferences: @unchecked Sendable {
+    /// The last one is from releases before 0.9. Files that hold it stay valid.
     public static let prefixes = ["", "local/", "other/", "team/", "automatic/"]
     public static let maxBytes = 256 * 1024
 

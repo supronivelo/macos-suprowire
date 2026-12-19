@@ -16,7 +16,9 @@ Port changes from it; do not redesign them here.
 | `Sources/SuproWireMenu/PanelView.swift` | layout of the QML views |
 | `Tests/SuproWireKitTests/*` | `tests/test_wire.py`, `tests/model.mjs`, `tests/test_preferences.py`, `tests/integration.py` |
 
-Current base: plugin **0.8.1**, SuproWire client **2.4.0**.
+Current base: plugin **0.8.1** plus the SuproWire 3.0 interface, SuproWire
+client **3.0.0**. The plugin is moving to the same interface in parallel.
+Compare both before the next release.
 
 ## Invariants
 
@@ -29,6 +31,10 @@ Current base: plugin **0.8.1**, SuproWire client **2.4.0**.
   reuses the same idempotency key.
 - Closing the panel discards the draft unless a send is in flight. A refusal
   while the panel is closed keeps its localized receipt.
+- Every CLI call passes the version check in `Client.requireSupported`. An
+  older client is asked for `--version` and for nothing else.
+- The panel shows the five states of `suprowire status --json` and the
+  client's `next_step` for `needs_action`. Never derive another state.
 - The app never pairs, moves or shares addresses and never opens
   credentials. Only the CLI does. The pairing database is opened read-only
   with `trusted_schema=OFF`.
@@ -50,7 +56,8 @@ For every plugin or client release:
    version to `Bindings.swift` only after its columns are verified, and
    add a fixture to `WireTests`.
 4. Check new CLI exit codes, especially the desktop rejections (20–27),
-   and the version probes in `Client.swift`.
+   `schema` of `suprowire status --json` in `Wire.swift` and
+   `Client.minimumVersion`.
 5. Update `SUPROWIRE_VERSION` in `.github/workflows/ci.yml`, run the
    integration tests against the new binaries and update the tested
    versions in `README.md`.
@@ -67,6 +74,9 @@ For every plugin or client release:
 
 - Message length is counted in UTF-16 code units, as the plugin's
   JavaScript does, and checked again in the Kit.
+- The client keeps the pairing database in WAL mode. The SQLite of macOS
+  cannot open it read-only while no client process has it open, so
+  `Bindings.read` then reads the unchanged file with `immutable=1`.
 - The client is also looked up in `/opt/homebrew/bin` and `/usr/local/bin`,
   because apps started from Finder have a minimal PATH.
 - Selection uses the Accessibility API instead of the Wayland primary selection.

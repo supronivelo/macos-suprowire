@@ -28,7 +28,7 @@ final class AppState: ObservableObject {
 
     var overview: Bool { !composing && pairing.isEmpty }
     var loading: Bool { statusRunning && opened && overview }
-    var observing: Bool { opened && overview && !locked }
+    var observing: Bool { opened && overview && !locked && !outdated }
 
     // MARK: Directory
     private var session = 0
@@ -36,6 +36,8 @@ final class AppState: ObservableObject {
     @Published private(set) var unavailable = false
     @Published private(set) var hiddenNamespaces = ""
     @Published private(set) var problem = ""
+    /// The client is older than this app supports. Only its version is read.
+    @Published private(set) var outdated = false
     @Published private(set) var book = Model.directory([])
     @Published private(set) var remembered: [String: String] = [:]
     @Published private(set) var statusRunning = false
@@ -45,7 +47,6 @@ final class AppState: ObservableObject {
     @Published private(set) var remoteUntil: [String: Double] = [:]
     @Published private(set) var activityClock: Double = 0
     private var activitySession = 0
-    private var activityUnsupported = false
     private var activityRunning = false
     private var forgetLocal: Timer?
 
@@ -133,11 +134,11 @@ final class AppState: ObservableObject {
     var recipientRow: AgentRow? { book.entries[recipient]?.row }
     var receiptError: Bool { receipt.hasPrefix("error.") }
     var receiptWarning: Bool { receiptError || receipt == "uncertain" }
-    var showingAttention: Bool { opened && overview && !locked }
+    var showingAttention: Bool { observing }
     var attentionTitle: String { strings.t("pending", strings.number(attentionCount)) }
     var hasAttentionContent: Bool { !questions.isEmpty || attentionUnavailable || openFailed }
     var warning: Bool { !locked && (!problem.isEmpty || unavailable || receiptWarning || attentionUnavailable) }
-    var waiting: Bool { ["offline", "off", "registered", "paused"].contains(recipientRow?.state ?? "") }
+    var waitingKey: String { Model.waitingKey(recipientRow) }
 
     var canSend: Bool {
         composing && opened && !locked && !busy && !senderRef.isEmpty && choices.contains(recipient)
@@ -146,7 +147,7 @@ final class AppState: ObservableObject {
 
     var labels: [String: String] {
         ["local": strings.t("agent.local"), "other": strings.t("group.other"),
-         "team": strings.t("group.team"), "automatic": strings.t("automaticSenders")]
+         "team": strings.t("group.team")]
     }
 
     func formatRatio(_ online: Int, _ total: Int) -> String {
@@ -154,6 +155,7 @@ final class AppState: ObservableObject {
     }
 
     var tooltip: String {
+        if outdated { return "SuproWire\n" + strings.t("error.update_required") }
         let ready = loaded && problem.isEmpty
         var text = strings.t("tooltip", ready ? ratio : "—", ready ? localRatio : "—")
         if attentionCount > 0 { text += "\n" + attentionTitle }
@@ -228,6 +230,8 @@ final class AppState: ObservableObject {
     }
 
     func refresh() {
+        // The user may have just updated the client.
+        if outdated { wire.client.forgetVersion() }
         refreshAttention()
         refreshDirectory()
     }
@@ -259,6 +263,7 @@ final class AppState: ObservableObject {
         }
         let data = result.value
         if case .failure(let code) = result { problem = code } else { problem = "" }
+        setOutdated(problem == "update_required")
         unavailable = (data?.unavailable ?? 0) > 0 || (data?.partial ?? false)
         hiddenNamespaces = Model.hiddenNames(data?.ambiguous)
         if let folded = data?.folded { restoreFolds(folded) }
@@ -268,6 +273,14 @@ final class AppState: ObservableObject {
         remembered = data?.remembered ?? [:]
         loaded = true
         relist()
+    }
+
+    private func setOutdated(_ value: Bool) {
+        if value == outdated { return }
+        outdated = value
+        // A request from before the change is stale. It is sent again.
+        clearAttention()
+        if !value { refreshAttention() }
     }
 
     func refreshActivity() {
@@ -287,10 +300,6 @@ final class AppState: ObservableObject {
         if started != activitySession {
             DispatchQueue.main.async { self.refreshActivity() }
             return
-        }
-        // Recheck on the next open so an upgraded CLI needs no restart.
-        if case .failure(let code) = result { activityUnsupported = code == "activity_unsupported" } else {
-            activityUnsupported = false
         }
         activityByPin = result.value ?? [:]
         forgetLocal?.invalidate()
@@ -389,7 +398,7 @@ final class AppState: ObservableObject {
         if currentIndex.map({ !listing[$0].selectable }) ?? true { move(1) }
     }
 
-    // MARK: Attention
+    // MARK: Questions
 
     func refreshAttention() {
         if locked || listRunning { return }
@@ -409,6 +418,19 @@ final class AppState: ObservableObject {
         if epoch != attentionEpoch {
             // A count-only request may still be in flight when the user opens the panel.
             if showingAttention || attentionPeriod > 0 { DispatchQueue.main.async { self.refreshAttention() } }
+            return
+        }
+        if case .failure("update_required") = result {
+            // The directory shows the update notice.
+            if !outdated {
+                setOutdated(true)
+                refreshDirectory()
+            }
+            return
+        }
+        if outdated {
+            // The client was updated since the last directory.
+            refreshDirectory()
             return
         }
         guard case .success(let data) = result else {
@@ -446,7 +468,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func lockAttention() {
+    private func clearAttention() {
         attentionEpoch += 1
         attentionCount = 0
         attentionUnavailable = false
@@ -631,12 +653,13 @@ final class AppState: ObservableObject {
         if value {
             session += 1
             close()
-            lockAttention()
+            clearAttention()
             book = Model.directory([])
             remoteUntil = [:]
             remembered = [:]
             loaded = false
             problem = ""
+            outdated = false
             unavailable = false
             hiddenNamespaces = ""
             folded = [:]
@@ -655,7 +678,6 @@ final class AppState: ObservableObject {
         if observing != lastObserving {
             lastObserving = observing
             activitySession += 1
-            activityUnsupported = false
             activityClock = Date().timeIntervalSince1970 * 1000
             activityByPin = [:]
             if observing { DispatchQueue.main.async { self.refreshActivity() } }
@@ -672,7 +694,7 @@ final class AppState: ObservableObject {
             }
         }
         // Local reads use one CLI call for all chats. They never change the list or selection.
-        schedule("activity", observing && period > 0 && !activityUnsupported, 5) { $0.refreshActivity() }
+        schedule("activity", observing && period > 0, 5) { $0.refreshActivity() }
         schedule("clock", observing && !remoteUntil.isEmpty, 1) {
             $0.activityClock = Date().timeIntervalSince1970 * 1000
         }
@@ -683,7 +705,7 @@ final class AppState: ObservableObject {
         schedule("attention", !locked && attentionPeriod > 0, TimeInterval(max(5, attentionPeriod)), now: true) {
             $0.refreshAttention()
         }
-        schedule("receipt", opened && !composing && !deliveryRunning && !lastId.isEmpty
+        schedule("receipt", opened && !composing && !outdated && !deliveryRunning && !lastId.isEmpty
                     && receipt != "replied" && checks < 15, 4) {
             $0.checks += 1
             $0.checkDelivery()

@@ -5,11 +5,12 @@ with a chat, open a pending question or send text and a screen region to
 an agent without leaving your app.
 
 This menu bar app is a port of the
-[SuproWire plugin for Omarchy](https://github.com/supronivelo/omarchy-suprowire)
-0.8.1. Its behavior, wording and safety rules follow the plugin.
+[SuproWire plugin for Omarchy](https://github.com/supronivelo/omarchy-suprowire).
+Its behavior, wording and safety rules follow the plugin. Version 0.9 works with
+SuproWire 3.0.
 
 <p align="center">
-  <img src="docs/agents.png" width="405" alt="The menu bar panel. Four of five agents are online. bob/crm/api is waiting for an answer, two agents are working and one is idle.">
+  <img src="docs/agents.png" width="405" alt="The menu bar panel with the states Ready, Needs action, Online, Paused and Offline. bob/crm/api is waiting for an answer and bob/crm/deploy says how to fix its connection.">
   <img src="docs/send.png" width="405" alt="Send to Agent with a draft from bob/crm/api to alice/crm/ios.">
 </p>
 
@@ -17,14 +18,14 @@ This menu bar app is a port of the
 
 - macOS 13 Ventura or later, on Apple silicon or Intel.
 - The [SuproWire client](https://github.com/supronivelo/suprowire/releases)
-  on PATH, in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`.
-  Tested with **2.3.0**, **2.3.1** and **2.4.0** (pairing database schema 7). Schema 6
-  clients are supported as well. Connect at least one local main chat using the
-  [pairing guide](https://github.com/supronivelo/suprowire/blob/main/docs/start.md).
+  **3.0.0 or later** on PATH, in `~/.local/bin`, `/opt/homebrew/bin` or
+  `/usr/local/bin`. With an older client the panel shows only **Update SuproWire
+  to 3.0** and reads nothing but the client's version. The client updates itself
+  after your server. To update it now, run `suprowire update now`.
+- At least one chat connected on this Mac. Paste a setup prompt from SuproWire
+  Cloud or from your server's admin into Codex or Claude Code. See the
+  [start guide](https://github.com/supronivelo/suprowire/blob/main/docs/start.md).
   SuproWire Cloud and self-hosted servers both work.
-  Pending questions require SuproWire 2.1.0 or later.
-  Agent activity requires SuproWire 2.3.0 or later. Older clients show
-  connection status without activity labels.
 
 ## Install
 
@@ -78,14 +79,14 @@ and handles notifications. The app does not send another alert.
 
 ## Send to Agent
 
-1. Click the **SuproWire** icon. Expand or collapse any namespace or
+1. Click the **SuproWire** icon. Expand or collapse any workspace or
    group by clicking its heading. The app remembers each choice on this
    Mac. Right-click or ⌥-click the icon to search by address, client,
-   project, group or namespace. Searching reveals hidden matches. Use
+   project, group or workspace. Searching reveals hidden matches. Use
    ↑ and ↓ to select a result and Return to open it.
 2. Click a recipient marked **›**. Check **Send from** in the draft. The
    app offers local main chats that can reach the recipient. Direct
-   contacts in the same namespace take priority. It suggests the last
+   contacts in the same workspace take priority. It suggests the last
    successful sender, then the configured ready sender, then the only ready
    or only eligible sender. If there's a tie, choose one.
 3. Type a message. **Selection** and **Clipboard** append text to the
@@ -96,8 +97,9 @@ and handles notifications. The app does not send another alert.
    message limit is 16,000 UTF-16 code units.
 4. Review the sender, recipient and content. Click **Send** or press
    **⌘↩**. Esc backs out and discards the draft. Closing the panel also
-   discards a draft unless a send is in progress. Sending to an offline
-   receiver queues the message on your server.
+   discards a draft unless a send is in progress. The draft says when the
+   message will wait because the recipient is offline or paused or its chat
+   on this Mac is closed.
 5. The panel shows the latest confirmed receipt for your last send.
    ⌘-click the menu bar icon to check again. If confirmation failed, retry
    the unchanged draft before closing the panel to reuse the same request ID.
@@ -107,16 +109,16 @@ can respond only within its existing permissions.
 
 ## Agent activity
 
-The dot shows the connection. The label describes what the host reports.
+The dot shows the state of the address. The label describes what the host
+reports. Without a useful report it shows the state.
 
 | Label | Meaning |
 | --- | --- |
 | **Working** | The host reports work in progress. |
 | **Idle** | The host reports no active turn. |
-| **Sleeping** | The receiver is online. Codex has not loaded this thread. |
+| **Sleeping** | The computer is connected. Codex has not loaded this thread. |
 | **Waiting for you** | A local host reports a request for input or approval. A remote agent shows **Waiting**. |
 | **Problem** | The host reported a failure or a local check found a delivery issue. |
-| **Online** | The receiver is connected but no current activity is available. |
 
 The open panel checks local activity every five seconds when automatic
 refresh is enabled. Remote reports expire after 45 seconds. An activity
@@ -127,26 +129,31 @@ shares, ask the agent in that chat to run `suprowire activity --share off`,
 ## Reading the list
 
 The panel header shows the online count. Hover over the menu bar icon to
-see how many agents are online on this computer. Each namespace shows
-groups for **On this computer**, **My other devices**, **Team** and
-**Automatic senders**. Hover over an address for its connection status and
-any available client, project and naming details.
+see how many agents are online on this computer. Each workspace shows
+groups for **On this computer**, **My other computers** and **Team**. Hover
+over an address for its state and any available client, project and naming
+details.
 
-| Status | Meaning |
+The states are the ones `suprowire status` reports.
+
+| State | Meaning |
 | --- | --- |
-| **Online** (green) | A receiver is connected to the server. A warning triangle means Claude declined the prompt. |
-| **Offline** (gray) | The receiver is disconnected, disabled or has yet to connect. |
-| **Connecting** (yellow) | The local chat is waiting for its receiver or connecting to the server. |
-| **Paused** | Reception is paused locally. |
-| **Unknown** | The status could not be verified. |
+| **Ready** (green) | Mail reaches the chat at once. |
+| **Online (chat closed)** (yellow) | This computer is connected but the chat is closed. Mail waits until it opens. |
+| **Online** (green) | The computer of the address is connected. The server does not say whether the chat is open. |
+| **Offline** (gray) | The computer is not connected. Mail waits on the server. |
+| **Paused** (gray) | Reception is paused. Mail waits on the server. |
+| **Needs action** (red) | Mail cannot arrive until you fix something. The line below the address says what to do. |
+| **Unknown** | The server did not report the state of a contact. |
 
-If two organizations use the same namespace on this computer, the panel
-hides that namespace and lists up to three affected names. Run
+If two organizations use the same workspace name on this computer, the panel
+hides that workspace and lists up to three affected names. Run
 `suprowire status` to see which servers share a name.
 
 If the app cannot find a sender for a group, **Connect a sender** shows a
-command for that namespace. Copy it into the Codex or Claude Code chat where
-you want replies and ask it to run the command. Then refresh the panel.
+command for that workspace. Copy it into the Codex or Claude Code chat where
+you want replies, tell the agent a name for the new address and ask it to run
+the command. Then refresh the panel.
 
 ## Shortcut and URL scheme
 
@@ -184,9 +191,10 @@ text never appears in the menu bar tooltip.
 
 The app reads the local SuproWire pairing database in read-only mode to
 locate the sender profile. Only the SuproWire CLI opens credentials. If the
-database schema changes, sending stops until the app supports it. The app
-does not pair, move or share addresses. After a successful send it remembers
-one pairing per recipient namespace using hashed identifiers in
+database schema or the format of `suprowire status --json` changes, sending
+stops until the app supports it. The app does not pair, move or share
+addresses. After a successful send it remembers one pairing per recipient
+workspace using hashed identifiers in
 `~/Library/Application Support/SuproWire`. The same folder stores up to
 2,560 recent group choices in `folds.json`. Remove that file to reset the
 groups.
@@ -234,12 +242,12 @@ It prompts for an app-specific password and keeps it in your keychain.
 ### Releases
 
 The release workflow publishes signed and notarized builds. Bump `VERSION`,
-commit to `main`, then push an annotated tag. The tag message becomes the
-release notes.
+write `docs/releases/<version>.md`, commit to `main`, then push an annotated
+tag with that text. The tag message becomes the release notes.
 
 ```sh
-git tag -a v0.8.2 -m "SuproWire for macOS 0.8.2" -m "What changed, for users."
-git push origin v0.8.2
+git tag -a v0.9.0 -F docs/releases/0.9.0.md --cleanup=verbatim
+git push origin v0.9.0
 ```
 
 The workflow checks that the tag matches `VERSION` and is on `main`. It runs
@@ -253,7 +261,7 @@ the Developer role, and run
 The script checks both locally before it uploads them.
 
 Unit tests use a fake CLI written in Python, a temporary HOME and PATH, and
-SQLite databases with schemas 6 and 7. Integration tests use temporary
+SQLite databases with schema 8. Integration tests use temporary
 accounts and loopback servers. They never send to your configured chats.
 
 ## License

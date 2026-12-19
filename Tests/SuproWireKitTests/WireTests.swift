@@ -14,6 +14,11 @@ func with(_ base: [String: Any], _ changes: [String: Any]) -> [String: Any] {
     base.merging(changes) { $1 }
 }
 
+/// The answer of `suprowire status --json`.
+func overview(_ chats: [[String: Any]], _ more: [String: Any] = [:]) -> [String: Any] {
+    with(["schema": 3, "chats": chats], more)
+}
+
 /// A Python string literal for a JSON payload.
 func py(_ text: String) -> String {
     "'" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
@@ -39,7 +44,7 @@ final class WireTests: XCTestCase {
         profile = temp.touch("private")
         db = TestDatabase(environment.database)
         db.exec("""
-            PRAGMA user_version=6;
+            PRAGMA user_version=8;
             CREATE TABLE bindings(agent, host, namespace, agent_id, namespace_id,
                                   profile, generation, session, state, origin);
             CREATE TABLE accounts(namespace, origin);
@@ -55,11 +60,28 @@ final class WireTests: XCTestCase {
         temp = nil
     }
 
-    func fake(_ script: String) throws {
+    /// A simulated CLI that logs its arguments and answers the version check.
+    func fake(version: String = "print('suprowire 3.0.0')", _ script: String) throws {
         guard let python else { throw XCTSkip("python3 is required for the simulated CLI") }
         let path = root + "/suprowire"
-        try "#!\(python)\nimport sys\n\(script)\n".write(toFile: path, atomically: true, encoding: .utf8)
+        try """
+            #!\(python)
+            import sys
+            open(\(py(root + "/log")), "a").write(" ".join(sys.argv[1:]) + "\\n")
+            if sys.argv[1:] == ["--version"]:
+                \(version)
+                sys.exit()
+            \(script)
+
+            """.write(toFile: path, atomically: true, encoding: .utf8)
         chmod(path, 0o700)
+    }
+
+    /// The commands the simulated CLI received since the last call.
+    func commands() -> [String] {
+        let path = root + "/log"
+        defer { unlink(path) }
+        return ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
 
     func respond(_ payloads: [[String: Any]]) {
@@ -83,7 +105,76 @@ final class WireTests: XCTestCase {
 
     func mainBinding(_ agent: String = ME) throws -> Binding { try wire.sender(agent) }
 
-    // MARK: Attention
+    // MARK: Client version
+
+    /// Every call the app can make.
+    func everyCall() -> [String] {
+        [code { try wire.directory() }, code { try wire.status() }, code { try wire.attention(details: false) },
+         code { try wire.attention(details: true) }, code { try wire.openQuestion(uuid4()) }, code { try wire.activity() },
+         code { try wire.contactList(ref) }, code { try wire.delivery(ref, message: uuid4()) },
+         code { try wire.send(ref, to: PEER, key: uuid4(), body: Array("draft".utf8)) },
+         code { try wire.send(ref, to: TARGET, key: uuid4(), body: Array("draft".utf8)) },
+         code { try wire.delivery(ref, message: uuid4(), remote: TARGET) }]
+    }
+
+    func testAnOlderClientIsAskedOnlyForItsVersion() throws {
+        // Client 2.4 has ledger schema 7. The update comes first, not an error about the ledger.
+        db.exec("PRAGMA user_version=7")
+        for version in ["1.6.1", "2.4.2", "2.99.0", "3.0.0-rc.1"] {
+            try fake(version: "print('suprowire \(version)')", "sys.exit('never reached')")
+            XCTAssertEqual(Set(everyCall()), ["update_required"], version)
+            XCTAssertEqual(commands(), ["--version"], version)
+        }
+        XCTAssertEqual(db.userVersion(), 7)
+        for lang in Strings.languages {
+            XCTAssertTrue(Strings.catalog(lang)["error.update_required"]!.contains("3.0"))
+        }
+    }
+
+    func testAnUnreadableVersionStopsEveryCommand() throws {
+        for answer in ["print('unexpected')", "sys.exit(1)", "print('suprowire 3')"] {
+            try fake(version: answer, "sys.exit('never reached')")
+            XCTAssertEqual(Set(everyCall()), ["version_check"], answer)
+            XCTAssertEqual(Set(commands()), ["--version"], answer)
+        }
+        unlink(root + "/suprowire")
+        XCTAssertEqual(Set(everyCall()), ["missing"])
+    }
+
+    func testAnUpdateIsNoticedWithoutARestart() throws {
+        let questions = "print('{\"questions\":[]}')"
+        try fake(version: "print('suprowire 2.4.2')", questions)
+        XCTAssertEqual(code { try wire.attention(details: false) }, "update_required")
+        // The client replaces its own binary.
+        try fake(questions)
+        XCTAssertEqual(code { try wire.attention(details: false) }, "ok")
+        XCTAssertEqual(commands(), ["--version", "--version", "questions list"])
+
+        // A wrapper on PATH can start a newer client without changing itself.
+        let version = temp.touch("version", contents: Data("suprowire 2.4.2".utf8))
+        try fake(version: "print(open(\(py(version))).read())", questions)
+        XCTAssertEqual(code { try wire.attention(details: false) }, "update_required")
+        try "suprowire 3.1.0".write(toFile: version, atomically: true, encoding: .utf8)
+        XCTAssertEqual(code { try wire.attention(details: false) }, "update_required")
+        wire.client.recheckSeconds = 0
+        XCTAssertEqual(code { try wire.attention(details: false) }, "ok")
+        wire.client.recheckSeconds = 60
+        try "suprowire 2.4.2".write(toFile: version, atomically: true, encoding: .utf8)
+        XCTAssertEqual(code { try wire.attention(details: false) }, "ok")
+        wire.client.forgetVersion()
+        XCTAssertEqual(code { try wire.attention(details: false) }, "update_required")
+    }
+
+    func testASupportedVersionIsReadOnceUntilACommandIsUnknown() throws {
+        try fake("print('{\"questions\":[]}') if sys.argv[1] == 'questions' else sys.exit(2)")
+        for _ in 0..<3 { XCTAssertEqual(try wire.attention(details: false).count, 0) }
+        XCTAssertEqual(commands(), ["--version"] + Array(repeating: "questions list", count: 3))
+        XCTAssertEqual(code { try wire.status() }, "failed")
+        XCTAssertEqual(try wire.attention(details: false).count, 0)
+        XCTAssertEqual(commands(), ["status --json", "--version", "questions list"])
+    }
+
+    // MARK: Questions
 
     func testAttentionOnlyReadsLocalQuestionsAndClosesToACount() throws {
         let first: [String: Any] = ["id": uuid4(), "agent": ME, "client": "codex", "project": "demo",
@@ -93,11 +184,8 @@ final class WireTests: XCTestCase {
         let rows = [with(second, ["project": "/private/repos/docs", "question": " Show \n<b>literal</b>?\u{202e}",
                                   "link": "https://private.test", "session": "private-id", "command": "sh"]), first]
         try fake("""
-            if sys.argv[1:] == ["--version"]:
-                print("suprowire 2.1.0")
-            else:
-                assert sys.argv[1:] == ["attention", "list"]
-                print(\(py(dumps(["questions": rows]))))
+            assert sys.argv[1:] == ["questions", "list"]
+            print(\(py(dumps(["questions": rows]))))
             """)
         // A local read works even if the directory database is unreadable.
         db.exec("PRAGMA user_version=9")
@@ -110,46 +198,6 @@ final class WireTests: XCTestCase {
         XCTAssertEqual(listed.questions[0].question, "Can we ship if latency < 5 ms?")
     }
 
-    func testAttentionWithoutSupportedCLIIsQuietOnlyOnKnownOlderVersions() throws {
-        for version in ["1.7.0", "2.0.1"] {
-            try fake("assert sys.argv[1:] == ['--version']; print('suprowire \(version)')")
-            XCTAssertEqual(try wire.attention(details: true), AttentionResult(count: 0, questions: []))
-        }
-        for version in ["2.1.0", "2.2.0", "unexpected"] {
-            try fake("assert sys.argv[1:] == ['--version']; print('suprowire \(version)')")
-            XCTAssertEqual(code { try wire.attention(details: false) }, "failed")
-        }
-    }
-
-    func testAttentionDetectsUpgradeAndUsesOneProcessPerSuccessfulPoll() throws {
-        let question: [String: Any] = ["id": uuid4(), "agent": ME, "client": "codex", "project": "demo",
-                                       "question": "Continue?", "created_at": 1797429470000]
-        let active = Data(dumps(["questions": [question]]).utf8)
-        let results = Responses<Result<Data, WireError>>([
-            .failure(WireError("failed")), .success(Data("suprowire 2.0.1".utf8)), .success(active), .success(active),
-        ])
-        let calls = Calls()
-        wire.client.outputHook = { args, _, timeout in
-            calls.add(args, timeout)
-            return try results.next().get()
-        }
-        XCTAssertEqual(try wire.attention(details: false), AttentionResult(count: 0, questions: []))
-        XCTAssertEqual(try wire.attention(details: false), AttentionResult(count: 1, questions: []))
-        XCTAssertEqual(try wire.attention(details: true).questions.map(\.question), ["Continue?"])
-        XCTAssertEqual(calls.all, [["attention", "list"], ["--version"], ["attention", "list"], ["attention", "list"]])
-    }
-
-    func testAttentionTimeoutDoesNotTriggerAVersionCheck() {
-        let calls = Calls()
-        wire.client.outputHook = { args, _, timeout in
-            calls.add(args, timeout)
-            throw WireError("timeout")
-        }
-        XCTAssertEqual(code { try wire.attention(details: false) }, "timeout")
-        XCTAssertEqual(calls.all, [["attention", "list"]])
-        XCTAssertEqual(calls.lastTimeout, 3)
-    }
-
     func testAttentionRejectsMalformedOrAmbiguousQueue() {
         let row: [String: Any] = ["id": uuid4(), "agent": ME, "client": "codex", "project": "demo",
                                   "question": "Continue?", "created_at": 1797429470000]
@@ -160,7 +208,7 @@ final class WireTests: XCTestCase {
         for rows in cases {
             let text = dumps(["questions": rows])
             wire.client.outputHook = { args, _, _ in
-                Data((args == ["--version"] ? "suprowire 2.1.0" : text).utf8)
+                Data((args == ["--version"] ? "suprowire 3.0.0" : text).utf8)
             }
             XCTAssertNotEqual(code { try wire.attention(details: true) }, "ok", text)
         }
@@ -170,7 +218,7 @@ final class WireTests: XCTestCase {
         let qid = uuid4()
         for opened in [true, false] {
             let answer = dumps(["opened": opened, "project": "/private", "url": "https://private.test"])
-            try fake("assert sys.argv[1:] == ['attention', 'open', '\(qid)']; print(\(py(answer)))")
+            try fake("assert sys.argv[1:] == ['questions', 'open', '\(qid)']; print(\(py(answer)))")
             XCTAssertEqual(try wire.openQuestion(qid), opened)
         }
         try fake("print('{\"opened\":\"true\",\"error\":\"private text\"}')")
@@ -187,9 +235,14 @@ final class WireTests: XCTestCase {
     func testMissingAndNoUntrustedErrors() throws {
         XCTAssertEqual(code { try wire.status() }, "missing")
         for script in ["sys.exit('<b>private detail</b>')", "print('<img src=x>')", "print('x' * 1100000)",
-                       "print('{\"bindings\":[{\"agent\":\"<img src=x>\"}]}')"] {
+                       "print('{\"schema\":3,\"chats\":[{\"agent\":\"<img src=x>\"}]}')",
+                       "print('{\"schema\":3,\"bindings\":[]}')"] {
             try fake(script)
             XCTAssertEqual(code { try wire.status() }, "failed")
+        }
+        for schema in ["", "\"schema\":2,", "\"schema\":4,", "\"schema\":\"3\",", "\"schema\":true,"] {
+            try fake("print('{\(schema)\"chats\":[]}')")
+            XCTAssertEqual(code { try wire.status() }, "schema", schema)
         }
     }
 
@@ -225,38 +278,22 @@ final class WireTests: XCTestCase {
                                   "activity": "untrusted", "activity_reason": "untrusted"]]])
         XCTAssertEqual(try wire.activity()[main.pin], ActivityReport(activity: "unknown", activityReason: "unknown"))
         wire.client.clientHook = nil
-        try fake("import json; assert sys.argv[1:] == ['status']; print(json.dumps(dict(bindings=[])))")
+        try fake("import json; assert sys.argv[1:] == ['status', '--json']; print(json.dumps(dict(schema=3, chats=[])))")
         XCTAssertEqual(code { try wire.activity() }, "failed")
         XCTAssertEqual(code { try wire.directory() }, "ok")
     }
 
-    func testOnlyARejectedActivitySubcommandDisablesLocalPolling() throws {
-        try fake("assert sys.argv[1:] == ['activity']; sys.exit(2)")
-        XCTAssertEqual(code { try wire.activity() }, "activity_unsupported")
-        try fake("sys.exit(1)")
-        XCTAssertEqual(code { try wire.activity() }, "failed")
-        try fake("sys.exit(2)")
-        XCTAssertEqual(code { try wire.status() }, "failed")
-        try fake("assert sys.argv[1:] == ['activity']; print('{\"bindings\":[]}')")
-        XCTAssertEqual(try wire.activity(), [:])
-    }
-
     // MARK: Directory
 
-    func patchDesktop(_ supported: Bool?) {
-        wire.desktopSupportedHook = { _ in supported }
-        wire.binaryHook = {}
-    }
-
     func testDuplicateContactsPreserveRoutesAndOmitConflictingObservations() throws {
-        let local: [String: Any] = ["agent": ME, "client": "codex", "project": "demo", "current": false, "state": "online"]
+        let local: [String: Any] = ["agent": ME, "client": "codex", "project": "demo", "current": false, "state": "ready"]
         let peer: [String: Any] = ["agent": PEER, "state": "online", "activity": "working", "activity_ttl": 30]
         let remote = with(peer, ["agent": TARGET])
         let other = with(peer, ["agent": "bob/shop/qa"])
-        respond([["bindings": [local]],
+        respond([overview([local]),
                  with(IDENTITY, ["contacts": [peer, with(peer, ["activity": "idle"]), peer, other, other]]),
                  with(REMOTE, ["contacts": [remote, with(remote, ["state": "offline"]), remote]])])
-        patchDesktop(true)
+        wire.binaryHook = {}
         let data = try wire.directory()
         XCTAssertFalse(data.partial)
         XCTAssertEqual(data.routes, [ref: [PEER, "bob/shop/qa"]])
@@ -275,10 +312,13 @@ final class WireTests: XCTestCase {
         let fields: [[String: Any]] = [["activity_ttl": true], ["activity_ttl": 0], ["activity_ttl": 46],
                                        ["state": "offline"], ["activity": "private"]]
         let hidden = fields.enumerated().map { with(with(peer, ["agent": "bob/shop/a\($0.offset)"]), $0.element) }
-        respond([["bindings": [local, remote]], with(IDENTITY, ["contacts": [peer] + hidden]),
+        // Activity without a lifetime could outlive the agent's work. Never guess one.
+        var undated = with(remote, ["agent": "alice/shop/lab"])
+        undated["activity_ttl"] = nil
+        respond([overview([local, remote, undated]), with(IDENTITY, ["contacts": [peer] + hidden]),
                  with(REMOTE, ["contacts": [["agent": TARGET, "state": "online", "activity": "waiting",
                                              "activity_ttl": 20]]])])
-        patchDesktop(true)
+        wire.binaryHook = {}
         let data = try wire.directory()
         XCTAssertEqual(data.activities, ["alice/shop/mac": "working", PEER: "idle", TARGET: "waiting"])
         XCTAssertFalse(String(describing: data).contains("private"))
@@ -288,10 +328,10 @@ final class WireTests: XCTestCase {
     }
 
     func testStatusFiltering() throws {
-        let local: [String: Any] = ["agent": ME, "state": "online", "route": "queue_ready", "current": false,
+        let local: [String: Any] = ["agent": ME, "state": "ready", "current": false, "next_step": "secret leftover",
                                     "client": "codex", "project": "<img src=x>\u{202e}", "thread": "secret thread link"]
         let remote: [String: Any] = ["agent": "alice/shop/review", "client": "claude", "state": "offline"]
-        try fake("print(\(py(dumps(["bindings": [local, remote], "unavailable_accounts": 1]))))")
+        try fake("print(\(py(dumps(overview([local, remote], ["unavailable_accounts": 1, "service_warning": "secret"])))))")
         let result = try wire.status()
         XCTAssertEqual(result.unavailable, 1)
         let here = result.agents[0], there = result.agents[1]
@@ -301,23 +341,51 @@ final class WireTests: XCTestCase {
         XCTAssertFalse(there.local || there.sender)
         XCTAssertFalse(String(describing: result).contains("secret"))
         XCTAssertFalse(String(describing: result).contains(root))
-        XCTAssertEqual(db.userVersion(), 6)
+        XCTAssertEqual(db.userVersion(), 8)
+    }
+
+    func testTheFiveStatesAndTheNextStep() throws {
+        let advice = " Open 'suprowire inbox --after 4'\n in the <b>paired</b> chat.\u{202e} " + String(repeating: "x", count: 500)
+        let known = ["ready", "online", "offline", "paused", "needs_action"]
+        let states: [Any] = known + ["disabled", "connecting", "Ready", "<img src=x>", NSNull(), ["ready"]]
+        let rows: [[String: Any]] = states.enumerated().map {
+            ["agent": "alice/shop/a\($0.offset)", "client": "codex", "project": "demo", "current": false,
+             "state": $0.element, "next_step": advice]
+        }
+        _ = always(overview(rows))
+        wire.binaryHook = {}
+        let agents = try wire.status().agents
+        XCTAssertEqual(agents.map(\.state), known + Array(repeating: "unknown", count: 6))
+        XCTAssertEqual(agents.filter { !$0.nextStep.isEmpty }.map(\.state), ["needs_action"])
+        let step = agents[4].nextStep
+        XCTAssertTrue(step.hasPrefix("Open 'suprowire inbox --after 4' in the <b>paired</b> chat. xxx"), step)
+        XCTAssertEqual(step.count, 400)
+        // Advice is optional, but never anything other than text.
+        _ = always(overview([["agent": ME, "state": "needs_action"]]))
+        XCTAssertEqual(try wire.status().agents[0].nextStep, "")
+        _ = always(overview([["agent": ME, "state": "needs_action", "next_step": ["run": "sh"]]]))
+        XCTAssertEqual(code { try wire.status() }, "failed")
     }
 
     @discardableResult
     func fakeDirectory(_ secondScript: String) throws -> String {
         let other = "alice/shop/review"
         let second = temp.touch("second")
+        let generation = uuid4()
         db.run("INSERT INTO bindings VALUES (?,?,?,?,?,?,?,?,?,?)",
-               [other, "codex", "shop", 12, 22, second, uuid4(), uuid4(), "waiting", "https://one.test"])
+               [other, "codex", "shop", 12, 22, second, generation, uuid4(), "waiting", "https://one.test"])
         let rows: [[String: Any]] = [ME, other].map {
-            ["agent": $0, "state": "waiting", "current": false, "client": "codex", "project": "shop"]
+            ["agent": $0, "state": "offline", "current": false, "client": "codex", "project": "shop"]
         } + [["agent": "alice/shop/remote", "state": "online", "client": "codex"]]
+        // Neither chat has another workspace.
+        let none: [String: Any] = ["contacts": [Any](), "truncated": false]
         try fake("""
-            if sys.argv[1:] == ["status"]:
-                print(\(py(dumps(["bindings": rows]))))
-            elif sys.argv[1:] == ["--version"]:
-                print("suprowire 1.6.1")
+            if sys.argv[1:] == ["status", "--json"]:
+                print(\(py(dumps(overview(rows)))))
+            elif sys.argv[1:] == ["desktop", \(py(try mainBinding().generation)), "contacts"]:
+                print(\(py(dumps(with(IDENTITY, none)))))
+            elif sys.argv[1:] == ["desktop", \(py(generation)), "contacts"]:
+                print(\(py(dumps(with(with(IDENTITY, none), ["agent": other, "agent_id": 12])))))
             elif sys.argv[1:] == ["--profile", \(py(profile)), "contacts"]:
                 print(\(py(dumps(IDENTITY))))
             elif sys.argv[1:] == ["--profile", \(py(second)), "contacts"]:
@@ -328,18 +396,18 @@ final class WireTests: XCTestCase {
         return other + "@" + (try wire.sender(other)).pin
     }
 
-    func testSchema7KeepsExistingSendersAndContacts() throws {
+    func testOtherAccountsKeepExistingSendersAndContacts() throws {
         let second = with(IDENTITY, ["agent": "alice/shop/review", "agent_id": 12, "contacts": [Any]()])
         let other = try fakeDirectory("print(\(py(dumps(second))))")
-        db.exec("PRAGMA user_version=7; INSERT INTO accounts VALUES ('shop', 'https://one.test'), ('studio', 'https://two.test');")
+        db.exec("INSERT INTO accounts VALUES ('shop', 'https://one.test'), ('studio', 'https://two.test');")
         XCTAssertEqual(try wire.directory().routes, [ref: [PEER], other: []])
         XCTAssertEqual(try wire.contactList(ref), [PEER])
-        XCTAssertEqual(db.userVersion(), 7)
+        XCTAssertEqual(db.userVersion(), 8)
     }
 
     func testUnsupportedSchemaStopsBeforeContactLookup() throws {
-        try fake("assert sys.argv[1:] == ['status']; print('{\"bindings\":[]}')")
-        for version in [5, 8] {
+        try fake("assert sys.argv[1:] == ['status', '--json']; print('{\"schema\":3,\"chats\":[]}')")
+        for version in [6, 7, 9] {
             db.exec("PRAGMA user_version=\(version)")
             XCTAssertEqual(code { try wire.directory() }, "schema")
             XCTAssertEqual(code { try wire.contactList(ref) }, "schema")
@@ -347,12 +415,12 @@ final class WireTests: XCTestCase {
     }
 
     func testOverlappingOrganizationsDoNotMergeOrBlockOtherNamespaces() throws {
-        db.exec("PRAGMA user_version=7; INSERT INTO accounts VALUES ('shop', 'https://two.test');")
+        db.exec("INSERT INTO accounts VALUES ('shop', 'https://two.test');")
         var rows: [[String: Any]] = ["https://one.test", "https://two.test"].map {
             ["agent": ME, "server": $0, "client": "codex", "current": false, "project": "demo"]
         }
         rows.append(["agent": "alice/studio/code", "state": "online"])
-        try fake("assert sys.argv[1:] == ['status']; print(\(py(dumps(["bindings": rows]))))")
+        try fake("assert sys.argv[1:] == ['status', '--json']; print(\(py(dumps(overview(rows)))))")
         let result = try wire.directory()
         XCTAssertEqual(result.agents.map(\.agent), ["alice/studio/code"])
         XCTAssertEqual(result.ambiguous, ["shop"])
@@ -366,7 +434,7 @@ final class WireTests: XCTestCase {
     func testStatusOverlapIsRespectedEvenIfTheLedgerHasChanged() throws {
         let rows: [[String: Any]] = [["agent": ME, "client": "codex", "current": false, "project": "demo"],
                                      ["agent": "alice/shop/review", "server": "https://two.test"]]
-        try fake("print(\(py(dumps(["bindings": rows]))))")
+        try fake("print(\(py(dumps(overview(rows)))))")
         let status = try wire.status()
         XCTAssertEqual(status.ambiguous, ["shop"])
         XCTAssertEqual(status.agents, [])
@@ -374,12 +442,11 @@ final class WireTests: XCTestCase {
 
     func testOverlapIsSeparateFromUnavailableAccountsAndHidesServerDetails() throws {
         db.exec("""
-            PRAGMA user_version=7;
             INSERT INTO accounts VALUES ('shop', 'https://two.test'),
                 ('default', 'https://one.test'), ('default', 'https://two.test'),
                 ('<img src=x>', 'https://one.test'), ('<img src=x>', 'https://two.test');
             """)
-        try fake("print('{\"bindings\":[],\"unavailable_accounts\":1}')")
+        try fake("print('{\"schema\":3,\"chats\":[],\"unavailable_accounts\":1}')")
         let result = try wire.directory()
         XCTAssertEqual(result.ambiguous, ["default", "shop"])
         XCTAssertTrue(result.partial)
@@ -393,10 +460,10 @@ final class WireTests: XCTestCase {
         var rows: [[String: Any]] = types.enumerated().map {
             ["agent": "alice/shop/test-\($0.offset)", "creation_type": $0.element, "state": "online"]
         }
-        rows.append(["agent": "alice/shop/codex-0123456789", "state": "replies_only"])
-        try fake("print(\(py(dumps(["bindings": rows]))))")
+        rows.append(["agent": "alice/shop/codex-0123456789", "state": "offline"])
+        try fake("print(\(py(dumps(overview(rows)))))")
         let agents = try wire.status().agents
-        XCTAssertEqual(agents.map(\.creationType), ["manual", "generated", "automatic", nil, nil, nil])
+        XCTAssertEqual(agents.map(\.creationType), ["manual", "generated", nil, nil, nil, nil])
     }
 
     func testBindingChanges() throws {
@@ -468,7 +535,7 @@ final class WireTests: XCTestCase {
     func testSlowClientTimesOut() throws {
         try fake("import time; time.sleep(10)")
         let started = Date()
-        XCTAssertEqual(code { try wire.client.client(["status"], timeout: 0.25) }, "timeout")
+        XCTAssertEqual(code { try wire.client.client(["status", "--json"], timeout: 0.25) }, "timeout")
         XCTAssertEqual(code { try wire.client.client(["send"], body: Array(repeating: 0x61, count: 64000), timeout: 0.25) },
                        "timeout")
         XCTAssertLessThan(Date().timeIntervalSince(started), 3)
@@ -482,7 +549,7 @@ final class WireTests: XCTestCase {
         XCTAssertEqual(status.agents, result.agents)
         XCTAssertEqual(status.unavailable, result.unavailable)
         XCTAssertEqual(result.routes, [ref: [PEER], other: []])
-        XCTAssertEqual(result.presence, [:])  // Legacy server
+        XCTAssertEqual(result.presence, [:])  // The server reported no state.
         XCTAssertFalse(result.partial)
         XCTAssertFalse(String(describing: result).contains(root))
     }
@@ -549,7 +616,9 @@ final class WireTests: XCTestCase {
                                   profile: "/p", generation: uuid4(), pin: String(repeating: "f", count: 64))))
         })
         let summary = StatusSummary(agents: agents.map { StatusRow(agent: $0, sender: true) })
-        wire.snapshotHook = { _ in (summary, mains, nil, [:]) }
+        let origins = Origins(values: [.text("shop"): .text("https://one.test")])
+        wire.snapshotHook = { _ in (summary, mains, origins, [:]) }
+        wire.remoteContactsHook = { _, _ in (Contacts(), false, 0) }
         return agents
     }
 
@@ -580,7 +649,6 @@ final class WireTests: XCTestCase {
         let barrier = DispatchGroup()
         for _ in 0..<wire.directoryWorkers { barrier.enter() }
         let arrived = Calls()
-        wire.desktopSupportedHook = { _ in false }
         wire.contactsHook = { main, _ in
             lock.lock()
             threads.insert("\(Unmanaged.passUnretained(Thread.current).toOpaque())")
@@ -679,15 +747,13 @@ final class WireTests: XCTestCase {
         try wire.preferences.saveFolds([("other/studio", true)])
         let key = uuid4(), mid = uuid4()
         let generation = try mainBinding().generation
-        let rows: [[String: Any]] = [["agent": ME, "state": "online", "current": false, "client": "codex", "project": "demo"]]
-        let receipt: [String: Any] = ["source": ME, "message": ["sender": "alice/studio/reply", "recipient": TARGET, "id": mid]]
+        let rows: [[String: Any]] = [["agent": ME, "state": "ready", "current": false, "client": "codex", "project": "demo"]]
+        let receipt: [String: Any] = ["source": ME, "message": ["sender": ME, "recipient": TARGET, "id": mid]]
         let report: [String: Any] = ["message_id": mid, "recipient": TARGET, "delivered_at": "2026-01-02T03:04:05+00:00"]
         try fake("""
             args = sys.argv[1:]
-            if args == ["status"]:
-                print(\(py(dumps(["bindings": rows]))))
-            elif args == ["--version"]:
-                print("suprowire 1.7.0")
+            if args == ["status", "--json"]:
+                print(\(py(dumps(overview(rows)))))
             elif args == ["--profile", \(py(profile)), "contacts"]:
                 print(\(py(dumps(IDENTITY))))
             else:
@@ -716,59 +782,12 @@ final class WireTests: XCTestCase {
         XCTAssertNotEqual(code { try wire.delivery(ref, message: mid, remote: "alice/studio/other") }, "ok")
     }
 
-    func testDesktopCompatibilityAndClosedPanel() throws {
-        let row: [String: Any] = ["agent": ME, "current": false, "client": "codex", "project": "demo"]
-        for version in ["suprowire 1.6.1", "suprowire 1.7.0-rc.1", "unexpected"] {
-            let outputs = Calls()
-            wire.client.outputHook = { args, _, timeout in
-                outputs.add(args, timeout)
-                return Data(version.utf8)
-            }
-            _ = always(["bindings": [row]])
-            wire.binaryHook = {}
-            wire.contactsHook = { _, _ in Contacts([(PEER, "offline")]) }
-            let remotes = Calls()
-            wire.remoteContactsHook = { main, _ in remotes.add([main.agent]); return (Contacts(), false, 0) }
-            _ = try wire.status()
-            XCTAssertEqual(outputs.count, 0)
-            let result = try wire.directory()
-            XCTAssertEqual(outputs.all, [["--version"]])
-            XCTAssertEqual(outputs.lastTimeout, 1)
-            XCTAssertEqual(remotes.count, 0)
-            XCTAssertEqual(result.routes, [ref: [PEER]])
-            XCTAssertNil(result.remote)
-            XCTAssertEqual(result.partial, version == "unexpected")
-        }
-    }
-
-    func testFailedVersionProbeDiffersFromOldClientAndLostContact() throws {
-        let row: [String: Any] = ["agent": ME, "current": false, "client": "codex", "project": "demo"]
-        for (value, expected) in [("suprowire 1.6.1", "version_required"), (nil, "version_check")] {
-            wire.client.outputHook = { _, _, _ in
-                guard let value else { throw WireError("timeout") }
-                return Data(value.utf8)
-            }
-            _ = always(["bindings": [row]])
-            wire.binaryHook = {}
-            wire.contactsHook = { _, _ in Contacts([(PEER, "offline")]) }
-            let remotes = Calls()
-            wire.remoteContactsHook = { main, _ in remotes.add([main.agent]); return (Contacts(), false, 0) }
-            let result = try wire.directory()
-            XCTAssertEqual(result.partial, value == nil)
-            XCTAssertEqual(result.routes, [ref: [PEER]])
-            XCTAssertEqual(code { try wire.send(ref, to: TARGET, key: uuid4(), body: Array("private".utf8)) }, expected)
-            XCTAssertEqual(remotes.count, 0)
-        }
-    }
-
     func testDesktopSendDistinguishesPreflightRefusalsFromUncertainWrites() throws {
         let errors: [Int: String] = [20: "sender_unavailable", 21: "quota", 22: "read_only", 23: "permission",
                                      24: "recipient", 25: "rejected", 26: "check_failed", 1: "uncertain",
                                      27: "receiver_upgrade", 28: "uncertain", 0: "uncertain"]
         try fake("""
-            if sys.argv[1:] == ['--version']:
-                print("suprowire 1.7.0")
-            elif sys.argv[3] == 'contacts':
+            if sys.argv[3] == 'contacts':
                 print(\(py(dumps(REMOTE))) if sys.argv[1] == "desktop" else \(py(dumps(IDENTITY))))
             else:
                 assert sys.argv[3] == 'send'
@@ -790,8 +809,8 @@ final class WireTests: XCTestCase {
         let row: [String: Any] = ["agent": ME, "current": false, "client": "codex", "project": "demo"]
         let contacts: [[String: Any]] = [["agent": TARGET, "state": "online"], ["agent": "alice/studio/second", "state": "unknown"],
                                          ["agent": "alice/studio/third"], ["agent": "alice/studio/fourth", "state": "<untrusted>"]]
-        patchDesktop(true)
-        respond([["bindings": [row]], IDENTITY, with(REMOTE, ["hidden": 1, "contacts": contacts])])
+        wire.binaryHook = {}
+        respond([overview([row]), IDENTITY, with(REMOTE, ["hidden": 1, "contacts": contacts])])
         let result = try wire.directory()
         XCTAssertTrue(result.partial)
         XCTAssertEqual(result.remote?[ref], contacts.map { $0["agent"] as! String })
@@ -809,8 +828,8 @@ final class WireTests: XCTestCase {
             (["contacts": [["agent": "alice/shop/other", "state": "online"]]], true),
         ]
         for (fields, partial) in cases {
-            patchDesktop(true)
-            respond([["bindings": [row]], IDENTITY, with(REMOTE, fields)])
+            wire.binaryHook = {}
+            respond([overview([row]), IDENTITY, with(REMOTE, fields)])
             let result = try wire.directory()
             XCTAssertEqual(result.partial, partial, "\(fields)")
             XCTAssertEqual(result.routes, [ref: [PEER]])
@@ -826,8 +845,8 @@ final class WireTests: XCTestCase {
             ["agent": $0.0, "current": false, "client": $0.1, "project": "demo"]
         }
         let native = "alice/shop/local"
-        patchDesktop(true)
-        _ = always(["bindings": rows])
+        wire.binaryHook = {}
+        _ = always(overview(rows))
         wire.contactsHook = { main, _ in main.agent == ME ? Contacts([(native, nil)]) : Contacts() }
         wire.remoteContactsHook = { main, _ in
             if main.agent == ME { return (Contacts([(TARGET, "online"), ("alice/qa", "offline")]), true, 0) }
@@ -856,8 +875,7 @@ final class WireTests: XCTestCase {
         XCTAssertFalse(String(describing: try wire.directory().remote).contains(native))
     }
 
-    func testRemoteSendRechecksGrantAndOrganizationBeforeWrite() throws {
-        wire.desktopSupportedHook = { _ in true }
+    func testRemoteSendRechecksContactAndOrganizationBeforeWrite() throws {
         let calls = always(with(REMOTE, ["contacts": [Any]()]))
         for (reference, target) in [(ME, TARGET), (ref!, "bob/studio/code"), (ref!, TARGET)] {
             XCTAssertEqual(code { try wire.send(reference, to: target, key: uuid4(), body: Array("private".utf8)) },
@@ -883,7 +901,7 @@ final class WireTests: XCTestCase {
         db.exec("COMMIT")
         let row: [String: Any] = ["agent": ME, "current": false, "client": "codex", "project": "demo"]
         wire.binaryHook = {}
-        respond([["bindings": [row]], IDENTITY])
+        respond([overview([row]), IDENTITY])
         let remotes = Calls()
         wire.remoteContactsHook = { main, _ in remotes.add([main.agent]); return (Contacts(), false, 0) }
         let result = try wire.directory()
@@ -897,11 +915,10 @@ final class WireTests: XCTestCase {
         let key = uuid4(), mid = uuid4()
         let generation = try mainBinding().generation
         let image = root + "/image.png"
-        for (source, author) in [(ME, "alice/studio/reply"), ("alice/shop/other", "alice/studio/reply"),
-                                 (ME, "bob/studio/reply"), (ME, ME), (ME, TARGET),
+        for (source, author) in [(ME, ME), (ME, "alice/studio/reply"), ("alice/shop/other", "alice/studio/reply"),
+                                 (ME, "bob/studio/reply"), (ME, TARGET),
                                  (ME, "alice/shop/other"), ("alice/shop/other", ME)] {
             let result: [String: Any] = ["source": source, "message": ["sender": author, "recipient": TARGET, "id": mid]]
-            wire.desktopSupportedHook = { _ in true }
             wire.screenshotHook = { _ in image }
             let queue = Responses([dumps(REMOTE), dumps(result)])
             let calls = Calls()
@@ -910,7 +927,7 @@ final class WireTests: XCTestCase {
                 return json(queue.next())
             }
             let outcome = code { try wire.send(ref, to: TARGET, key: key, body: [], screenshot: "shot") }
-            if source == ME && (author == ME || author == "alice/studio/reply") {
+            if source == ME && author == ME {
                 XCTAssertEqual(outcome, "ok")
             } else {
                 XCTAssertEqual(outcome, "uncertain", "\(source) \(author)")

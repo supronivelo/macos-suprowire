@@ -21,7 +21,8 @@ struct Ledger {
     /// Keyed by the raw `agent` column. A nil value means an invalid or
     /// ambiguous pairing that must never be used.
     var mains: [SQLValue: Binding?]
-    /// Namespaces used by more than one organization on this computer.
+    /// Workspaces used by more than one organization on this computer. The
+    /// ledger still calls a workspace a namespace.
     var ambiguous: Set<SQLValue>
     /// Collected only on request.
     var origins: Origins?
@@ -80,9 +81,9 @@ enum Bindings {
         try conn.execute("BEGIN")
         defer { try? conn.execute("ROLLBACK") }
         let version = try conn.rows("PRAGMA user_version").first?.first
-        try require(version == .int(6) || version == .int(7), "schema")
-        // Schema 7 lets several organizations use one namespace. Match the
-        // client's unique_origin check before using an address as a lookup key.
+        try require(version == .int(8), "schema")
+        // Several organizations can use one workspace name. Match the client's
+        // unique_origin check before using an address as a lookup key.
         let servers = "SELECT namespace, origin FROM accounts UNION SELECT namespace, origin FROM bindings"
         let ambiguousRows = try conn.rows(
             "SELECT namespace FROM (\(servers)) GROUP BY namespace HAVING count(*) > 1 LIMIT ?",

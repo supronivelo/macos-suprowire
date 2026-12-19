@@ -5,14 +5,14 @@ import XCTest
 /// A port of the plugin's `tests/model.mjs`. Checks that only inspected QML
 /// sources have equivalents in `AppStateTests` or are covered by the app.
 final class ModelTests: XCTestCase {
-    func row(_ agent: String = "alice/shop/code", local: Bool = false, state: String? = nil, route: String? = nil,
+    func row(_ agent: String = "alice/shop/code", local: Bool = false, state: String? = nil,
              activity: String? = nil, reason: String? = nil, team: Bool = false, remote: Bool = false) -> AgentRow {
-        AgentRow(agent: agent, state: state, route: route, local: local, team: team, remote: remote,
+        AgentRow(agent: agent, state: state, local: local, team: team, remote: remote,
                  activity: activity, activityReason: reason)
     }
 
     func local(_ agent: String) -> AgentRow {
-        AgentRow(agent: agent, state: "online", route: "queue_ready", local: true, sender: true,
+        AgentRow(agent: agent, state: "ready", local: true, sender: true,
                  pin: String(repeating: "a", count: 64))
     }
 
@@ -26,44 +26,72 @@ final class ModelTests: XCTestCase {
     lazy var qa = local("alice/shop/qa")
     let peer = "bob/shop/api"
 
-    func testOnlineIncludesVerifiedUnverifiedAndRepliesOnlyConnections() {
-        for route in ["queue_ready", "desktop_ready"] {
-            let r = row(local: true, state: "online", route: route)
-            XCTAssertEqual(Model.status(r), "online")
-            XCTAssertEqual(Model.statusDetail(r), "ready")
-            XCTAssertEqual(Model.status(row(state: "paused", route: route)), "paused")
+    func testThePanelShowsTheFiveStatesOfTheClient() {
+        let catalogs = Strings.languages.map(Strings.catalog)
+        for state in ["ready", "online", "offline", "paused", "needs_action"] {
+            XCTAssertEqual(Model.status(row(local: true, state: state)), state)
+            XCTAssertEqual(Model.connected(row(state: state)), ["ready", "online"].contains(state))
+            XCTAssertEqual(Model.ready(row(state: state)), state == "ready")
+            for labels in catalogs { XCTAssertFalse(labels["state." + state]!.isEmpty) }
         }
-        for route in ["monitor_unverified", "queue_unverified", "unverified"] {
-            let r = row(local: true, state: "online", route: route)
-            XCTAssertEqual(Model.status(r), "online")
-            XCTAssertEqual(Model.statusDetail(r), "unverified")
+        XCTAssertEqual(Wire.states, ["ready", "online", "offline", "paused", "needs_action"])
+        // Never echo an untrusted state, nor one from an older client.
+        for state in [nil, "waiting", "disabled", "Ready", "<img src=x>", "constructor", "__proto__"] {
+            XCTAssertEqual(Model.status(row(local: true, state: state)), "unknown")
+            XCTAssertEqual(Model.statusDetail(row(local: true, state: state)), "")
         }
-        let blocked = row(local: true, state: "online", route: "desktop_blocked")
-        XCTAssertEqual(Model.status(blocked), "online")
-        XCTAssertEqual(Model.statusDetail(blocked), "desktop_blocked")
-        var idle = blocked
-        idle.activity = "idle"
-        XCTAssertEqual(Model.statusDetail(idle), "")
-        XCTAssertEqual(Model.statusDetail(row(state: "online")), "")
-        XCTAssertEqual(Model.status(row(state: "replies_only")), "online")
-        XCTAssertEqual(Model.statusDetail(row(state: "replies_only")), "replies_only")
-        XCTAssertTrue(Model.connected(row(state: "replies_only")))
+        for labels in catalogs {
+            XCTAssertEqual(Set(labels.keys.filter { $0.hasPrefix("state.") }),
+                           ["state.ready", "state.online", "state.offline", "state.paused", "state.needs_action",
+                            "state.online_closed", "state.closed", "state.unknown", "state.unavailable"])
+        }
     }
 
-    func testSimplifiedLabelsRetainDiagnosticDetailsAndNeverEchoUntrustedState() {
-        for state in ["off", "disabled", "registered", "missing_codex", "codex_unavailable", "offline"] {
-            XCTAssertEqual(Model.status(row(state: state)), "offline")
-            XCTAssertEqual(Model.statusDetail(row(state: state)), state == "offline" ? "" : state)
+    func testOnlyALocalChatIsKnownToBeClosed() {
+        XCTAssertEqual(Model.statusDetail(row(local: true, state: "online")), "closed")
+        XCTAssertEqual(Model.statusDetail(row(local: true, state: "ready")), "")
+        XCTAssertEqual(Model.statusLabel(row(local: true, state: "online")), "state.online_closed")
+        XCTAssertEqual(Model.statusLabel(row(local: true, state: "ready")), "state.ready")
+        for (team, remote) in [(false, false), (true, false), (false, true)] {
+            XCTAssertEqual(Model.statusDetail(row(state: "online", team: team, remote: remote)), "")
+            XCTAssertEqual(Model.statusLabel(row(state: "online", team: team, remote: remote)), "state.online")
         }
-        for state in ["connecting", "reconnecting", "waiting"] {
-            XCTAssertEqual(Model.status(row(state: state)), "connecting")
-            XCTAssertEqual(Model.statusDetail(row(state: state)), state == "connecting" ? "" : state)
+    }
+
+    func testTheNextStepIsShownOnlyForNeedsAction() {
+        for state in ["ready", "online", "offline", "paused", "needs_action", "unknown"] {
+            var r = row(local: true, state: state)
+            XCTAssertEqual(Model.nextStep(r), "")
+            r.nextStep = "Open this chat."
+            XCTAssertEqual(Model.nextStep(r), state == "needs_action" ? "Open this chat." : "")
         }
-        XCTAssertEqual(Model.status(row(state: "uncertain")), "unknown")
-        XCTAssertEqual(Model.statusDetail(row(state: "uncertain")), "uncertain")
-        for state in [nil, "<img src=x>", "constructor", "__proto__"] {
-            XCTAssertEqual(Model.status(row(state: state)), "unknown")
-            XCTAssertEqual(Model.statusDetail(row(state: state)), "")
+        let book = Model.readDirectory(DirectoryResult(
+            agents: [StatusRow(agent: code.agent, state: "needs_action", nextStep: "Open this chat.", local: true)],
+            unavailable: 0, ambiguous: [], routes: [:], presence: [:], remembered: [:], partial: false))
+        XCTAssertEqual(Model.nextStep(book.entries[code.agent]!.row), "Open this chat.")
+        XCTAssertEqual([book.online, book.total], [0, 1])
+    }
+
+    func testTheDraftExplainsWhyAMessageWaits() {
+        let cases: [(AgentRow?, String)] = [
+            (nil, ""), (row(local: true, state: "ready"), ""), (row(local: true, state: "online"), "waiting.closed"),
+            (row(state: "online", team: true), ""), (row(state: "offline", team: true), "waiting"),
+            (row(local: true, state: "offline"), "waiting"), (row(local: true, state: "paused"), "waiting.paused"),
+            (row(local: true, state: "needs_action"), ""), (row(state: "unknown", remote: true), ""),
+        ]
+        for (r, key) in cases {
+            XCTAssertEqual(Model.waitingKey(r), key)
+            for lang in Strings.languages where !key.isEmpty { XCTAssertNotNil(Strings.catalog(lang)[key]) }
+        }
+    }
+
+    func testAClosedChatKeepsItsStateUnlessActivityMatters() {
+        for (signal, closed) in [("working", true), ("waiting", true), ("problem", true), ("idle", false),
+                                 ("sleeping", false), ("unknown", false)] {
+            XCTAssertEqual(Model.showsActivity(row(local: true, state: "online", activity: signal)), closed, signal)
+            XCTAssertEqual(Model.showsActivity(row(local: true, state: "ready", activity: signal)), signal != "unknown")
+            XCTAssertEqual(Model.showsActivity(row(state: "online", activity: signal, team: true)), signal != "unknown")
+            XCTAssertFalse(Model.showsActivity(row(local: true, state: "needs_action", activity: signal)))
         }
     }
 
@@ -72,17 +100,17 @@ final class ModelTests: XCTestCase {
         for (signal, reason) in [("working", ""), ("idle", ""), ("waiting", "input"), ("waiting", "approval"),
                                  ("problem", "thread_unavailable"), ("problem", "model_error"),
                                  ("problem", "host_unavailable"), ("unknown", "not_loaded")] {
-            let r = row(local: true, state: "online", route: "queue_ready", activity: signal, reason: reason)
+            let r = row(local: true, state: "ready", activity: signal, reason: reason)
             XCTAssertEqual(Model.activity(r), signal)
             XCTAssertEqual(Model.activityReason(r), reason)
-            XCTAssertEqual(Model.status(r), "online")
-            XCTAssertEqual(Model.statusDetail(r), ["thread_unavailable", "host_unavailable"].contains(reason) ? "" : "ready")
+            XCTAssertEqual(Model.status(r), "ready")
+            XCTAssertEqual(Model.statusDetail(r), "")
             for labels in catalogs {
                 XCTAssertNotNil(labels["activity." + signal])
                 if !reason.isEmpty { XCTAssertNotNil(labels["reason." + reason]) }
             }
         }
-        for state in ["paused", "registered", "off", "offline", "connecting", "waiting", "missing_codex", "unknown"] {
+        for state in ["paused", "offline", "needs_action", "unknown"] {
             let r = row(local: true, state: state, activity: "problem", reason: "thread_unavailable")
             XCTAssertEqual(Model.activity(r), "")
             XCTAssertEqual(Model.activityReason(r), "")
@@ -91,9 +119,9 @@ final class ModelTests: XCTestCase {
     }
 
     func testSleepingStaysOnlineExpiresAndGivesWayToIdleWithoutReconnecting() {
-        let base = AgentRow(agent: "alice/shop/code", state: "online", route: "queue_ready", local: true, pin: "p")
+        let base = AgentRow(agent: "alice/shop/code", state: "ready", local: true, pin: "p")
         let asleep = Model.withActivity(base, ["p": ActivityReport(activity: "sleeping", activityReason: "not_loaded")])
-        XCTAssertEqual(Model.status(asleep), "online")
+        XCTAssertEqual(Model.status(asleep), "ready")
         XCTAssertEqual(Model.activityKey(asleep), "activity.sleeping")
         XCTAssertEqual(Model.activityReason(asleep), "")
         XCTAssertEqual(Model.activity(Model.withActivity(asleep, ["p": ActivityReport(activity: "idle", activityReason: "")])), "idle")
@@ -115,10 +143,10 @@ final class ModelTests: XCTestCase {
 
     func testUnknownActivityNeverImpliesAFreeAgentOrAFailedChat() {
         for signal in [nil, "unknown", "constructor", "<img src=x>"] {
-            let sample = row(local: true, state: "online", route: "desktop_blocked", activity: signal, reason: "model_error")
+            let sample = row(local: true, state: "online", activity: signal, reason: "model_error")
             XCTAssertEqual(Model.activity(sample), "unknown")
             XCTAssertEqual(Model.activityReason(sample), "")
-            XCTAssertEqual(Model.statusDetail(sample), "desktop_blocked")
+            XCTAssertFalse(Model.showsActivity(sample))
         }
         for (activity, reason) in [("problem", "approval"), ("working", "model_error"), ("waiting", "thread_unavailable"),
                                    ("idle", "input"), ("problem", "__proto__"), ("waiting", nil)] as [(String, String?)] {
@@ -233,7 +261,7 @@ final class ModelTests: XCTestCase {
         let contacts = ["alice/shop/mac", "alice/shop/home", "alice/shop/test", "alice/shop/build"]
         func data(_ agents: [AgentRow], _ presence: [String: String]) -> DirectoryResult {
             let status = agents.map {
-                StatusRow(agent: $0.agent, client: "codex", state: $0.state ?? "unknown", route: $0.route ?? "unverified",
+                StatusRow(agent: $0.agent, client: "codex", state: $0.state ?? "unknown",
                           local: $0.local, sender: $0.sender, pin: $0.pin ?? "")
             }
             return DirectoryResult(agents: status, unavailable: 0, ambiguous: [],
@@ -255,7 +283,7 @@ final class ModelTests: XCTestCase {
 
     func testALocalReceiverNeedNotBeASenderAndAListedAddressNeedNotBeLocal() {
         var reply = qa
-        reply.sender = false; reply.state = "replies_only"; reply.creationType = "automatic"
+        reply.sender = false; reply.state = "online"; reply.creationType = "generated"
         let elsewhere = AgentRow(agent: "alice/shop/mac", state: "online")
         let target = "alice/lab/home"
         var bad = qa
@@ -287,11 +315,11 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(Model.agentKind(multi.entries[elsewhere]!), "other")
     }
 
-    func testEachNamespaceGroupsAddressesByRoleWithAutomaticOriginsCountedOnce() {
+    func testEachNamespaceGroupsAddressesByRole() {
         let mac = "alice/shop/mac"
-        var reply = local("alice/shop/return")
-        reply.creationType = "automatic"; reply.state = "replies_only"; reply.sender = false
-        let book = Model.directory([reply, code, qa], routes([ref(code): [peer, mac, qa.agent, reply.agent]]),
+        var closed = local("alice/shop/closed")
+        closed.creationType = "generated"; closed.state = "online"; closed.sender = false
+        let book = Model.directory([closed, code, qa], routes([ref(code): [peer, mac, qa.agent, closed.agent]]),
                                    [peer: "online", mac: "offline"])
         let rows = Model.listing(book.groups, "", [:])
         let shape: [String] = rows.dropFirst().map {
@@ -302,14 +330,13 @@ final class ModelTests: XCTestCase {
             default: return "?"
             }
         }
-        XCTAssertEqual(shape, ["shop local local/shop 2 false", code.agent, qa.agent,
-                               "shop other other/shop 1 false", mac, "shop team team/shop 1 false", peer,
-                               "shop automatic automatic/shop 1 true"])
+        XCTAssertEqual(shape, ["shop local local/shop 3 false", closed.agent, code.agent, qa.agent,
+                               "shop other other/shop 1 false", mac, "shop team team/shop 1 false", peer])
         if case .namespace(_, let online, let total, _) = rows[0] { XCTAssertEqual([online, total], [4, 5]) } else { XCTFail() }
-        XCTAssertEqual(Model.agentKind(book.entries[reply.agent]!), "local")
+        XCTAssertEqual(Model.agentKind(book.entries[closed.agent]!), "local")
         let folded = ["local/shop": true, "other/shop": true, "automatic/shop": false]
-        XCTAssertEqual(addresses(Model.listing(book.groups, "", folded)), [peer, reply.agent])
-        XCTAssertEqual(addresses(Model.listing(book.groups, "", folded.merging(["team/shop": true]) { $1 })), [reply.agent])
+        XCTAssertEqual(addresses(Model.listing(book.groups, "", folded)), [peer])
+        XCTAssertEqual(addresses(Model.listing(book.groups, "", folded.merging(["team/shop": true]) { $1 })), [])
     }
 
     func testSectionFoldsAreScopedToANamespaceAndSearchRevealsOfflineTeammates() {
@@ -342,18 +369,15 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(addresses(Model.listing(book.groups, "", folded.merging(["constructor": true]) { $1 })), [peer])
     }
 
-    func testLocalizedSectionNamesRevealAllMatchingAgentsIncludingAutomaticSenders() {
+    func testLocalizedSectionNamesRevealAllMatchingAgents() {
         let mac = "alice/shop/mac"
-        var reply = qa
-        reply.creationType = "automatic"
-        let book = Model.directory([code, reply], routes([ref(code): [peer, mac]]))
-        let labels = ["local": "Na tomto počítači", "other": "Moje další zařízení", "team": "Tým",
-                      "automatic": "Automatičtí odesílatelé"]
+        let book = Model.directory([code], routes([ref(code): [peer, mac]]))
+        let labels = ["local": "Na tomto počítači", "other": "Moje další počítače", "team": "Tým"]
         func search(_ q: String) -> [String] { addresses(Model.listing(book.groups, q, ["shop": true], labels)) }
-        XCTAssertEqual(search("POČÍTAČ"), [code.agent])
+        XCTAssertEqual(search("TOMTO"), [code.agent])
+        XCTAssertEqual(search("POČÍTAČ"), [code.agent, mac])
         XCTAssertEqual(search("další"), [mac])
         XCTAssertEqual(search("tým"), [peer])
-        XCTAssertEqual(search("odesílatelé"), [reply.agent])
         XCTAssertEqual(search("bob/api"), [peer])
     }
 
@@ -365,11 +389,10 @@ final class ModelTests: XCTestCase {
         }
     }
 
-    func testACloudContactAppearsBesideCollapsedAutomaticAddressesAndNeedsNoPairing() {
+    func testACloudContactInAnotherWorkspaceNeedsNoPairing() {
         let target = "alice/lab/code"
-        let reply = AgentRow(agent: "alice/lab/code-1234567890", state: "replies_only", creationType: "automatic")
-        let agents = [code, qa, reply]
-        let remote = routes([ref(code): [target, target, reply.agent], ref(qa): [target]])
+        let agents = [code, qa]
+        let remote = routes([ref(code): [target, target], ref(qa): [target]])
         let book = Model.directory(agents, [:], [target: "online"], remote)
         XCTAssertEqual(book.choices, [target])
         XCTAssertTrue(book.entries[target]!.row.remote)
@@ -383,14 +406,11 @@ final class ModelTests: XCTestCase {
             case .person(let entry): return entry.ns == "lab"
             }
         }
-        XCTAssertEqual(rows.count, 4)
-        if case .namespace(_, let online, let total, _) = rows[0] { XCTAssertEqual([online, total], [2, 2]) } else { XCTFail() }
+        XCTAssertEqual(rows.count, 3)
+        if case .namespace(_, let online, let total, _) = rows[0] { XCTAssertEqual([online, total], [1, 1]) } else { XCTFail() }
         if case .section(let section, _, _, _, _) = rows[1] { XCTAssertEqual(section, "other") } else { XCTFail() }
         XCTAssertEqual(rows[2].agent, target)
-        if case .section(let section, _, _, _, let collapsed) = rows[3] {
-            XCTAssertEqual(section, "automatic"); XCTAssertTrue(collapsed)
-        } else { XCTFail() }
-        XCTAssertEqual(addresses(Model.listing(book.groups, target, ["lab": true])), [target, reply.agent])
+        XCTAssertEqual(addresses(Model.listing(book.groups, target, ["lab": true])), [target])
         let offline = Model.directory([code], [:], [target: "offline"], routes([ref(code): [target]]))
         XCTAssertEqual(Model.listing(offline.groups, "", [:]).last?.agent, target)
         XCTAssertNil(Model.directory(agents, [:], [target: "online"]).entries[target])
@@ -398,17 +418,15 @@ final class ModelTests: XCTestCase {
 
     func testOnlyExplicitRemoteContactsForTheSameOwnerAndExactSourcePinCanCrossWorkspaces() {
         let target = "alice/lab/code"
-        var automatic = local("alice/tools/return")
-        automatic.creationType = "automatic"
         var unpaired = local("alice/test/api")
         unpaired.local = false
         var otherPin = code
         otherPin.pin = String(repeating: "b", count: 64)
         let list: [String?] = [qa.agent, code.agent, "alice2/lab/code", "bob/code", "alice/default/code",
                                "alice/lab/<img>", nil, "alice/code"] + Array(repeating: nil, count: 512) + ["alice/ignored"]
-        let remote: [String: [String?]] = [ref(code): list, ref(otherPin): [target], ref(automatic): [target],
+        let remote: [String: [String?]] = [ref(code): list, ref(otherPin): [target],
                                            Model.senderKey(unpaired): [target]]
-        let book = Model.directory([code, qa, automatic, unpaired], routes([ref(code): [target]]), [:], remote)
+        let book = Model.directory([code, qa, unpaired], routes([ref(code): [target]]), [:], remote)
         XCTAssertEqual(book.choices, ["alice/code"])
         XCTAssertNil(book.entries[target])
         XCTAssertEqual(book.entries["alice/code"]!.sources, [code.agent])
@@ -460,7 +478,7 @@ final class ModelTests: XCTestCase {
 
     func testOfflineAndUnknownContactsStaySelectableAndARefreshClearsOldPresence() {
         for (presence, expected) in [([peer: "online"], "online"), ([peer: "offline"], "offline"), (nil, "unknown"),
-                                     ([:], "unknown"), ([peer: "replies_only"], "unknown"),
+                                     ([:], "unknown"), ([peer: "ready"], "unknown"),
                                      ([peer: "<img src=x>"], "unknown")] as [([String: String]?, String)] {
             let book = Model.directory([code], routes([ref(code): [peer]]), presence)
             let contact = book.entries[peer]!.row
@@ -494,12 +512,11 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(Model.suggest(list, both, "stale", ""), "")
         XCTAssertEqual(Model.suggest(list, [qa.agent], ref(code), code.agent), qa.agent)
         XCTAssertEqual(Model.suggest(list, [], ref(code), code.agent), "")
-        var waiting = code
-        waiting.state = "waiting"
-        XCTAssertEqual(Model.suggest([waiting, qa], both, "", code.agent), qa.agent)
-        var unverified = code
-        unverified.route = "unverified"
-        XCTAssertEqual(Model.suggest([unverified, qa], both, "", code.agent), qa.agent)
+        for state in ["online", "offline", "paused", "needs_action"] {
+            var other = code
+            other.state = state
+            XCTAssertEqual(Model.suggest([other, qa], both, "", code.agent), qa.agent)
+        }
     }
 
     func testSearchRevealsCollapsedGroupsAndSetupIsOfferedOnlyWithoutASender() {
@@ -528,32 +545,6 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(addresses(rows), ["alice/shop/code", "alice/lab/code"])
     }
 
-    func testOnlyAutomaticOriginsFoldByDefaultIndependentlyPerNamespaceAndSearchRevealsThem() {
-        let hidden = AgentRow(agent: "alice/shop/renamed", state: "online", creationType: "automatic")
-        let other = AgentRow(agent: "alice/renamed", state: "replies_only", creationType: "automatic")
-        let named = AgentRow(agent: "alice/shop/codex-0123456789", state: "replies_only", creationType: "generated")
-        var manual = code
-        manual.creationType = "manual"
-        let book = Model.directory([hidden, named, manual, other], routes([ref(code): [hidden.agent]]))
-        let rows = Model.listing(book.groups, "", [:])
-        XCTAssertEqual(addresses(rows), [code.agent, named.agent])
-        if case .namespace(_, let online, let total, _) = rows[0] { XCTAssertEqual([online, total], [3, 3]) }
-        let header = rows.first {
-            if case .section("automatic", _, _, _, _) = $0 { return true }
-            return false
-        }
-        guard case .section(_, _, let foldKey, let total, _) = header! else { return XCTFail() }
-        XCTAssertEqual(total, 1)
-        let unfolded = [foldKey: false]
-        let open = Model.listing(book.groups, "", unfolded)
-        let entry = open.compactMap { if case .person(let e) = $0, e.agent == hidden.agent { return e }; return nil }.first!
-        XCTAssertEqual(entry.sources, [code.agent])
-        XCTAssertFalse(open.contains { $0.agent == other.agent })
-        XCTAssertFalse(Model.listing(book.groups, "", unfolded.merging(["shop": true]) { $1 }).contains { $0.agent != nil })
-        XCTAssertEqual(Model.listing(book.groups, "renamed", ["shop": true]).filter { $0.agent != nil }.count, 2)
-        XCTAssertFalse(Model.listing(book.groups, "", ["shop": true]).contains { $0.agent != nil })
-    }
-
     func testThePanelListsABoundedSetOfValidHiddenNamespaces() {
         XCTAssertEqual(Model.hiddenNames(nil), "")
         XCTAssertEqual(Model.hiddenNames([]), "")
@@ -572,7 +563,7 @@ final class ModelTests: XCTestCase {
     func testARefusalWhileThePanelIsClosedKeepsItsLocalizedReason() {
         let labels = Strings.catalog("en")
         for code in ["sender_unavailable", "quota", "read_only", "permission", "recipient", "rejected", "check_failed",
-                     "receiver_upgrade", "version_check", "version_required"] {
+                     "receiver_upgrade", "version_check", "update_required"] {
             let key = Model.failedReceipt(code)
             XCTAssertEqual(key, "error." + code)
             XCTAssertNotNil(labels[key])
