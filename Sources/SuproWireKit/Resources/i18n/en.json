@@ -151,5 +151,6 @@
   "update.error.client_unknown": "Could not check whether version %1 supports the installed SuproWire client. Nothing was installed.",
   "update.error.location": "Version %1 is available. The app cannot replace itself in this folder. Download the new version and move it to Applications.",
   "update.error.self_built": "Version %1 is available. This copy is not an official release, so it does not update itself.",
-  "update.error.launch": "Version %1 did not start. The previous version is back."
+  "update.error.launch": "Version %1 did not start. The previous version is back.",
+  "update.error.changed": "Version %1 was not installed, because another copy of SuproWire for macOS has replaced this one. Quit SuproWire and open it again."
 }

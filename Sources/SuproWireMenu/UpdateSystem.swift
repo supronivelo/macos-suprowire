@@ -35,12 +35,39 @@ struct InstalledApp: Sendable {
     }
 }
 
+/// Which bundle is at a path. A copy put in its place, even of the same
+/// version, has another file. A bundle changed in place has another version or
+/// signature.
+struct BundleIdentity: Equatable, Sendable {
+    let device: Int64
+    let inode: UInt64
+    let version: String?
+    /// The hash of the signed code, nil without a signature.
+    let code: Data?
+}
+
 /// The parts of an update that need macOS.
 enum UpdateSystem {
     /// Exchanges the two bundles in one step, so there is always a whole app at
     /// `installed`. Afterwards `staged` holds the previous version.
     static func swap(_ staged: String, _ installed: String) throws {
         guard renamex_np(staged, installed, UInt32(RENAME_SWAP)) == 0 else { throw UpdateError("location") }
+    }
+
+    /// Nil if there is no folder at `path`. Reads the files every time.
+    static func identity(_ path: String) -> BundleIdentity? {
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        var hash: Data?
+        var code: SecStaticCode?
+        var values: CFDictionary?
+        if SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess, let code,
+           SecCodeCopySigningInformation(code, [], &values) == errSecSuccess {
+            hash = (values as? [String: Any])?[kSecCodeInfoUnique as String] as? Data
+        }
+        let plist = NSDictionary(contentsOfFile: path + "/Contents/Info.plist")
+        return BundleIdentity(device: Int64(info.st_dev), inode: UInt64(info.st_ino),
+                              version: plist?["CFBundleShortVersionString"] as? String, code: hash)
     }
 
     // MARK: Staging

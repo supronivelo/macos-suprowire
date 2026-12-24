@@ -78,7 +78,15 @@ The two versions are exchanged in one step. The previous one is removed only
 after the new one has started. If it does not start, the previous one comes
 back. If anything does not hold, nothing is installed and the panel links to
 the download page. An update that only waits for a newer client or macOS is
-shown when you check yourself.
+shown when you check yourself. If a newer release is refused, the one that was
+ready is not installed either.
+
+The app replaces only the copy that it started from. If you or another tool put
+a different copy in its place in the meantime, the app leaves that copy alone
+and asks you to open SuproWire again. It never removes such a copy.
+
+Turning off **Keep SuproWire for macOS up to date** also stops an installation
+that has already started by itself.
 
 If the client was updated to a format that this app cannot read, the app looks
 for a new version at once and then every hour.

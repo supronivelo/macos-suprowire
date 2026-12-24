@@ -16,6 +16,12 @@ final class UpdaterTests: XCTestCase {
                                               database: .value(8))
         private var _log: [String] = []
         private var _release = true, _replaceable = true
+        private var _unsigned: Set<String> = []
+        private var _files = [World.installed: BundleIdentity(device: 1, inode: 1, version: "1.1.0", code: nil)]
+        private var _inode: UInt64 = 1
+        private var _held: Set<String> = [], _arrived: Set<String> = []
+
+        static let installed = "/Applications/SuproWire.app"
 
         private func locked<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
         /// Nil means that GitHub cannot be reached.
@@ -25,9 +31,38 @@ final class UpdaterTests: XCTestCase {
         var client: InstalledClient { get { locked { _client } } set { locked { _client = newValue } } }
         var release: Bool { get { locked { _release } } set { locked { _release = newValue } } }
         var replaceable: Bool { get { locked { _replaceable } } set { locked { _replaceable = newValue } } }
+        /// Versions whose download is not signed properly.
+        var unsigned: Set<String> { get { locked { _unsigned } } set { locked { _unsigned = newValue } } }
         var log: [String] { locked { _log } }
         func add(_ entry: String) { locked { _log.append(entry) } }
         func count(_ entry: String) -> Int { log.filter { $0 == entry }.count }
+
+        /// The bundles on the disk.
+        var files: [String: BundleIdentity] { locked { _files } }
+        @discardableResult
+        func put(_ version: String, at path: String = World.installed) -> BundleIdentity {
+            locked {
+                _inode += 1
+                let bundle = BundleIdentity(device: 1, inode: _inode, version: version, code: nil)
+                _files[path] = bundle
+                return bundle
+            }
+        }
+        func exchange(_ staged: String) {
+            locked { (_files[staged], _files[World.installed]) = (_files[World.installed], _files[staged]) }
+        }
+        func remove(_ path: String) { locked { _files[path] = nil } }
+        /// Runs right before the next swap.
+        var beforeSwap: (() -> Void)?
+
+        /// Stops at `name` until `release`.
+        func hold(_ name: String) { locked { _held.insert(name); _arrived.remove(name) } }
+        func release(_ name: String) { locked { _ = _held.remove(name) } }
+        func arrived(_ name: String) -> Bool { locked { _arrived.contains(name) } }
+        func pass(_ name: String) {
+            locked { _ = _arrived.insert(name) }
+            while locked({ _held.contains(name) }) { Thread.sleep(forTimeInterval: 0.005) }
+        }
     }
 
     private var world = World()
@@ -58,6 +93,7 @@ final class UpdaterTests: XCTestCase {
         let pipeline = UpdatePipeline(
             installed: AppVersion(1, 1, 0), system: [15, 0, 0],
             fetch: { url, _ in
+                world.pass(url.lastPathComponent)
                 guard let latest = world.latest else { throw UpdateError("network") }
                 world.add("fetch " + url.lastPathComponent)
                 switch url.lastPathComponent {
@@ -71,19 +107,32 @@ final class UpdaterTests: XCTestCase {
                 default: return zip
                 }
             },
-            unpack: { _ in world.add("unpack"); return "/staged/" + (world.latest ?? "") },
+            unpack: { _ in
+                world.add("unpack")
+                let path = "/staged/" + (world.latest ?? "")
+                world.put(world.latest ?? "", at: path)
+                return path
+            },
             inspect: { path in
+                world.pass("inspect")
                 var facts = world.facts
                 facts.version = facts.version ?? (path as NSString).lastPathComponent
+                if world.unsigned.contains((path as NSString).lastPathComponent) { facts.signed = false }
                 return facts
             },
             client: { world.client },
-            discard: { world.add("discard " + $0) })
+            discard: { world.add("discard " + $0); world.remove($0) })
         let updater = Updater(version: AppVersion(1, 1, 0), pipeline: pipeline, actions: Updater.Actions(
             isRelease: { world.release }, isReplaceable: { world.replaceable },
+            installed: World.installed, identity: { world.files[$0] },
             swap: { [unowned self] path in
+                if let change = world.beforeSwap {
+                    world.beforeSwap = nil
+                    change()
+                }
                 if self.swapFails { throw UpdateError("location") }
                 world.add("swap " + path)
+                world.exchange(path)
             },
             launch: { [unowned self] done in world.add("launch"); self.pending = done },
             quit: { world.add("quit") }))
@@ -203,25 +252,181 @@ final class UpdaterTests: XCTestCase {
         XCTAssertFalse(world.log.contains { $0.hasPrefix("swap") })
     }
 
-    func testACheckThatEndsDuringTheInstallationChangesNothing() {
+    /// A click waits for a check that runs, and installs only the version it showed.
+    func testAClickDuringACheckWaitsForItsResult() {
         automatic(false)
-        let updater = updater()
-        updater.check(asked: true)
-        wait(until: { updater.ready != nil })
-        for latest in ["1.2.0", "1.1.0", "1.3.0"] {
-            world.latest = latest
-            updater.check(asked: false)
-            updater.installNow()
-            wait(until: { self.pending != nil })
-            pass()
-            XCTAssertEqual(updater.phase, .installing(AppVersion(1, 2, 0)), latest)
-            if latest == "1.3.0" { XCTAssertEqual(world.count("discard /staged/1.3.0"), 1) }
-            pending?(false)
+        for latest in ["1.2.0", "1.1.0", "1.3.0", "1.2.1"] {
+            world = World()
             pending = nil
-            world.latest = "1.2.0"
+            let updater = updater()
             updater.check(asked: true)
             wait(until: { updater.ready != nil })
+            world.latest = latest
+            world.unsigned = ["1.2.1"]
+            world.hold("latest")
+            updater.check(asked: false)
+            wait(until: { self.world.arrived("latest") })
+            updater.installNow()
+            XCTAssertEqual(updater.notice?.key, "update.checking", latest)
+            pass(0.1)
+            XCTAssertNil(pending, latest)
+            world.release("latest")
+            switch latest {
+            case "1.2.0":
+                wait(latest, until: { self.pending != nil })
+            case "1.1.0":
+                wait(latest, until: { updater.phase == .current })
+                XCTAssertEqual(world.count("discard /staged/1.2.0"), 1)
+            case "1.3.0":
+                wait(latest, until: { updater.ready == AppVersion(1, 3, 0) })
+                XCTAssertEqual(updater.notice?.key, "update.ready")
+            default:
+                wait(latest, until: { updater.phase == .blocked(AppVersion(1, 2, 1), "signature") })
+                XCTAssertEqual(world.count("discard /staged/1.2.0"), 1)
+            }
+            pass()
+            if latest != "1.2.0" {
+                XCTAssertNil(pending, latest)
+                XCTAssertFalse(world.log.contains { $0.hasPrefix("swap") }, latest)
+            }
         }
+    }
+
+    func testARefusedNewerReleaseStopsTheOneThatIsReady() {
+        let page = URL(string: "https://github.com/supronivelo/macos-suprowire/releases/tag/v1.2.1")!
+        idle = false
+        let updater = updater()
+        updater.tick()
+        wait(until: { updater.ready == AppVersion(1, 2, 0) })
+        world.latest = "1.2.1"
+        world.unsigned = ["1.2.1"]
+        updater.check(asked: true)
+        wait(until: { updater.phase == .blocked(AppVersion(1, 2, 1), "signature") })
+        XCTAssertEqual(updater.notice, Updater.Notice(key: "update.error.signature", version: AppVersion(1, 2, 1),
+                                                      warning: true, action: .download(page)))
+        XCTAssertEqual(world.count("discard /staged/1.2.0"), 1)
+        idle = true
+        updater.installWhenIdle()
+        pass()
+        XCTAssertNil(pending)
+
+        // GitHub cannot be read, or the newer release waits for a newer macOS:
+        // the verified update stays.
+        for offline in [true, false] {
+            world = World()
+            idle = false
+            let updater = self.updater()
+            updater.tick()
+            wait(until: { updater.ready == AppVersion(1, 2, 0) })
+            world.latest = offline ? nil : "1.2.1"
+            if !offline { world.facts.minimumSystem = "99.0" }
+            world.hold("latest")
+            world.release("latest")
+            updater.check(asked: true)
+            if offline {
+                wait(until: { self.world.arrived("latest") })
+            } else {
+                wait(until: { self.world.count("discard /staged/1.2.1") == 1 })
+            }
+            pass()
+            XCTAssertEqual(updater.ready, AppVersion(1, 2, 0))
+            XCTAssertEqual(world.count("discard /staged/1.2.0"), 0)
+        }
+    }
+
+    // MARK: Another copy
+
+    func testAnotherCopyPutInPlaceIsNeitherReplacedNorRemoved() {
+        idle = false
+        let updater = updater()
+        updater.tick()
+        wait(until: { updater.ready == AppVersion(1, 2, 0) })
+        // Someone installs another version by hand while this one runs.
+        let other = world.put("1.2.5")
+        idle = true
+        updater.installWhenIdle()
+        wait(until: { updater.phase == .blocked(AppVersion(1, 2, 0), "changed") })
+        XCTAssertNil(pending)
+        XCTAssertFalse(world.log.contains { $0.hasPrefix("swap") })
+        XCTAssertEqual(world.files[World.installed], other)
+        XCTAssertEqual(updater.notice, Updater.Notice(key: "update.error.changed", version: AppVersion(1, 2, 0)))
+
+        // Later checks download nothing.
+        updater.check(asked: false)
+        settled(updater)
+        pass()
+        XCTAssertEqual(world.count("unpack"), 1)
+        XCTAssertEqual(updater.phase, .blocked(AppVersion(1, 2, 0), "changed"))
+    }
+
+    func testACopyPutInPlaceDuringTheSwapGetsItsPlaceBack() {
+        let updater = updater()
+        var other: BundleIdentity?
+        world.beforeSwap = { other = self.world.put("1.2.5") }
+        updater.tick()
+        wait(until: { updater.phase == .blocked(AppVersion(1, 2, 0), "changed") })
+        XCTAssertNil(pending)
+        XCTAssertEqual(restarting, [])
+        XCTAssertEqual(world.files[World.installed], other)
+        XCTAssertEqual(Array(world.log.suffix(3)), ["swap /staged/1.2.0", "swap /staged/1.2.0", "discard /staged/1.2.0"])
+    }
+
+    func testAFailedStartDoesNotPutThePreviousVersionOverAnotherCopy() {
+        let updater = updater()
+        updater.tick()
+        wait(until: { self.pending != nil })
+        let previous = world.files["/staged/1.2.0"]
+        XCTAssertEqual(previous?.version, "1.1.0")
+        let other = world.put("1.2.5")
+        pending?(false)
+        XCTAssertEqual(world.count("swap /staged/1.2.0"), 1)
+        XCTAssertFalse(world.log.contains { $0.hasPrefix("discard") })
+        XCTAssertEqual(world.files[World.installed], other)
+        XCTAssertEqual(world.files["/staged/1.2.0"], previous)
+        XCTAssertEqual(updater.phase, .blocked(AppVersion(1, 2, 0), "changed"))
+    }
+
+    // MARK: Turning it off
+
+    func testTurningAutomaticUpdatesOffStopsAnInstallationThatHasStarted() {
+        idle = false
+        let updater = updater()
+        updater.tick()
+        wait(until: { updater.ready != nil })
+        world.hold("inspect")
+        idle = true
+        updater.installWhenIdle()
+        wait(until: { self.world.arrived("inspect") })
+        XCTAssertEqual(updater.phase, .installing(AppVersion(1, 2, 0)))
+        automatic(false)
+        updater.settingsChanged()
+        world.release("inspect")
+        wait(until: { updater.ready != nil })
+        pass()
+        XCTAssertNil(pending)
+        XCTAssertFalse(world.log.contains { $0.hasPrefix("swap") })
+        XCTAssertEqual(updater.notice?.key, "update.ready")
+    }
+
+    func testTurningAutomaticUpdatesOffStopsTheNextDownloadOfADamagedUpdate() {
+        idle = false
+        let updater = updater()
+        updater.tick()
+        wait(until: { updater.ready != nil })
+        world.hold("inspect")
+        idle = true
+        updater.installWhenIdle()
+        wait(until: { self.world.arrived("inspect") })
+        world.unsigned = ["1.2.0"]
+        automatic(false)
+        updater.settingsChanged()
+        world.release("inspect")
+        wait(until: { self.world.count("discard /staged/1.2.0") == 1 })
+        pass()
+        XCTAssertEqual(world.count("unpack"), 1)
+        XCTAssertEqual(world.count("fetch latest"), 1)
+        XCTAssertEqual(updater.phase, .idle)
+        XCTAssertNil(pending)
     }
 
     func testAFailedReplacementLeavesTheAppRunning() {
@@ -392,7 +597,7 @@ final class UpdaterTests: XCTestCase {
         for lang in Strings.languages {
             let strings = Strings(language: lang)
             for key in ["checksum", "signature", "unverified", "system", "client_old", "client_new", "client_unknown",
-                        "location", "self_built", "launch", "network", "incomplete"] {
+                        "location", "self_built", "launch", "network", "incomplete", "changed"] {
                 XCTAssertTrue(strings.has("update.error." + key), key)
             }
             for key in ["checking", "current", "needed", "none", "ready", "readySoon", "installing", "install", "check",
@@ -484,6 +689,36 @@ final class UpdateSystemTests: XCTestCase {
         // Only a folder made by `unpack` can be removed.
         UpdateSystem.discard(old.path)
         XCTAssertEqual(version(old.path), "1.1.0")
+    }
+
+    func testTheIdentityOfABundleFollowsItsFile() throws {
+        let old = try installed()
+        let first = try XCTUnwrap(UpdateSystem.identity(old.path))
+        XCTAssertEqual(first.version, "1.1.0")
+        XCTAssertNotNil(first.code)
+        XCTAssertEqual(UpdateSystem.identity(old.path), first)
+
+        // A copy of the same version, put in its place.
+        let copy = root + "/copy/SuproWire.app"
+        try app(copy, "1.1.0")
+        let other = try XCTUnwrap(UpdateSystem.identity(copy))
+        XCTAssertNotEqual(other, first)
+        try UpdateSystem.swap(copy, old.path)
+        XCTAssertEqual(UpdateSystem.identity(old.path), other)
+        XCTAssertEqual(UpdateSystem.identity(copy), first)
+
+        // Changed in place, and signed again.
+        let info: [String: Any] = ["CFBundleIdentifier": BundleFacts.identifier, "CFBundleExecutable": "SuproWire",
+                                   "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.1.1"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: URL(fileURLWithPath: copy + "/Contents/Info.plist"))
+        let changed = try XCTUnwrap(UpdateSystem.identity(copy))
+        XCTAssertEqual(changed.version, "1.1.1")
+        XCTAssertEqual(changed.code, first.code)
+        XCTAssertEqual(run("/usr/bin/codesign", "--force", "--sign", "-", copy), 0)
+        XCTAssertNotEqual(UpdateSystem.identity(copy)?.code, first.code)
+        XCTAssertNil(UpdateSystem.identity(root + "/missing.app"))
+        XCTAssertNil(UpdateSystem.identity(copy + "/Contents/Info.plist"))
     }
 
     func testOnlyOneAppIsUnpacked() throws {

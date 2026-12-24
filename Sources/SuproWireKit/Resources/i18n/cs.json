@@ -151,5 +151,6 @@
   "update.error.client_unknown": "Nepodařilo se ověřit, jestli verze %1 podporuje nainstalovaného klienta SuproWire. Nic se nenainstalovalo.",
   "update.error.location": "Je dostupná verze %1. Aplikace se v této složce nemůže sama vyměnit. Stáhni novou verzi a přesuň ji do Aplikací.",
   "update.error.self_built": "Je dostupná verze %1. Tato kopie není oficiální vydání, proto se sama neaktualizuje.",
-  "update.error.launch": "Verze %1 se nespustila. Vrátila se předchozí verze."
+  "update.error.launch": "Verze %1 se nespustila. Vrátila se předchozí verze.",
+  "update.error.changed": "Verze %1 se nenainstalovala, protože tuto aplikaci mezitím nahradila jiná kopie SuproWire pro macOS. Ukonči SuproWire a otevři ho znovu."
 }

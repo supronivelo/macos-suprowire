@@ -36,6 +36,10 @@ final class Updater: ObservableObject {
         /// Only a release build replaces itself.
         var isRelease: @Sendable () -> Bool
         var isReplaceable: @Sendable () -> Bool
+        /// The path of this app.
+        var installed: String
+        /// Which bundle is at a path now, nil if none.
+        var identity: @Sendable (_ path: String) -> BundleIdentity?
         var swap: (_ staged: String) throws -> Void
         var launch: (_ done: @escaping @MainActor (Bool) -> Void) -> Void
         var quit: () -> Void
@@ -44,6 +48,8 @@ final class Updater: ObservableObject {
     let version: AppVersion
     private let pipeline: UpdatePipeline
     private let actions: Actions
+    /// The bundle that this process started from. Only it is replaced.
+    private let original: BundleIdentity?
 
     @Published private(set) var phase = Phase.idle
     /// The user asked, so show every result.
@@ -51,6 +57,8 @@ final class Updater: ObservableObject {
     /// The app cannot read the installed client. Only a newer app helps.
     @Published var needed = false { didSet { if needed && !oldValue { clientChanged() } } }
     @Published private var dismissed: Notice?
+    /// A click on Install while a check runs. It counts for this version only.
+    @Published private var queued: AppVersion?
 
     /// A restart loses nothing now, and the user is not looking.
     var isIdle: @MainActor () -> Bool = { false }
@@ -81,11 +89,14 @@ final class Updater: ObservableObject {
     ]
     /// Failures that a later try can repair.
     private static let temporary: Set<String> = ["network", "incomplete", "client_unknown"]
+    /// Failures of a newer release that say nothing against the one that is ready.
+    private static let keeps = temporary.union(["system", "client_old", "client_new"])
 
     init(version: AppVersion, pipeline: UpdatePipeline, actions: Actions) {
         self.version = version
         self.pipeline = pipeline
         self.actions = actions
+        original = actions.identity(actions.installed)
     }
 
     /// Nil outside an app bundle.
@@ -104,6 +115,8 @@ final class Updater: ObservableObject {
             actions: Actions(
                 isRelease: { UpdateSystem.inspect(app.path).isRelease },
                 isReplaceable: { app.isReplaceable },
+                installed: app.path,
+                identity: { UpdateSystem.identity($0) },
                 swap: { try UpdateSystem.swap($0, app.path) },
                 launch: { UpdateSystem.launch(app.path, $0) },
                 quit: { NSApp.terminate(nil) }))
@@ -165,21 +178,27 @@ final class Updater: ObservableObject {
         searching = true
         lastAttempt = now
         let pipeline = self.pipeline, actions = (self.actions.isRelease, self.actions.isReplaceable)
+        let installed = self.actions.installed, identity = self.actions.identity, original = self.original
         let rejected = asked ? [] : self.rejected
         Task.detached { [have] in
-            let found = Updater.find(pipeline, isRelease: actions.0, isReplaceable: actions.1, have: have, rejected: rejected)
+            let found = Updater.find(pipeline, isRelease: actions.0, isReplaceable: actions.1,
+                                     isOriginal: { original != nil && identity(installed) == original },
+                                     have: have, rejected: rejected)
             await MainActor.run { self.apply(found) }
         }
     }
 
     nonisolated private static func find(_ pipeline: UpdatePipeline, isRelease: () -> Bool, isReplaceable: () -> Bool,
-                                         have: AppVersion?, rejected: Set<AppVersion>) -> Found {
+                                         isOriginal: () -> Bool, have: AppVersion?,
+                                         rejected: Set<AppVersion>) -> Found {
         var version: AppVersion?
         do {
             guard let release = try pipeline.newer() else { return .current }
             version = release.version
             if version == have { return .unchanged }
             if rejected.contains(release.version) { return .blocked(version, "launch") }
+            // Another copy was put in place of this one. It is not replaced.
+            guard isOriginal() else { return .blocked(version, "changed") }
             guard isRelease() else { return .blocked(version, "self_built") }
             guard isReplaceable() else { return .blocked(version, "location") }
             return .ready(release, try pipeline.prepare(release))
@@ -198,10 +217,13 @@ final class Updater: ObservableObject {
         if case .blocked(_, let code) = found, Updater.temporary.contains(code) {} else { lastAnswer = now }
         if case .ready(_, let old) = phase {
             switch found {
-            // Keep the verified update until there is a newer one.
-            case .unchanged, .blocked: return installWhenIdle()
-            // `current` means that the release was withdrawn.
-            case .ready, .current: pipeline.discard(old)
+            // Keep the verified update while GitHub cannot be read, or while the
+            // newer release only waits for something.
+            case .unchanged: return settled()
+            case .blocked(let version, let code) where version == nil || Updater.keeps.contains(code): return settled()
+            // `current` means that the release was withdrawn. A refused newer
+            // release stops the older one too.
+            case .ready, .current, .blocked: pipeline.discard(old)
             }
         }
         switch found {
@@ -209,7 +231,14 @@ final class Updater: ObservableObject {
         case .ready(let release, let path): phase = .ready(release, path)
         case .blocked(let version, let code): phase = .blocked(version, code)
         }
-        installWhenIdle()
+        settled()
+    }
+
+    /// After a check. A click during the check installs only what it showed.
+    private func settled() {
+        let click = queued
+        queued = nil
+        if let click, click == ready { installNow() } else { installWhenIdle() }
     }
 
     // MARK: Install
@@ -226,16 +255,25 @@ final class Updater: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.waiting = nil
-                if self.automatic && self.isIdle() { self.install(self.isIdle) }
+                self.install(manual: false)
             }
         }
     }
 
     /// The button in the panel.
-    func installNow() { install(isFree) }
+    func installNow() { install(manual: true) }
 
-    private func install(_ allowed: @escaping @MainActor () -> Bool) {
-        guard case .ready(let release, let path) = phase, allowed() else { return }
+    /// Rechecked right before the swap. Turning automatic updates off stops an
+    /// installation that started by itself.
+    private func allowed(_ manual: Bool) -> Bool { manual ? isFree() : automatic && isIdle() }
+
+    private func install(manual: Bool) {
+        guard case .ready(let release, let path) = phase, allowed(manual) else { return }
+        if searching {
+            // The check may refuse this version, so its result comes first.
+            if manual { queued = release.version }
+            return
+        }
         phase = .installing(release.version)
         let pipeline = self.pipeline
         Task.detached {
@@ -247,39 +285,57 @@ final class Updater: ObservableObject {
             } catch {
                 failure = UpdateError.code(error)
             }
-            await MainActor.run { self.replace(release, path, failure: failure, allowed: allowed) }
+            await MainActor.run { self.replace(release, path, failure: failure, manual: manual) }
         }
     }
 
-    private func replace(_ release: Release, _ path: String, failure: String?, allowed: @MainActor () -> Bool) {
+    private func replace(_ release: Release, _ path: String, failure: String?, manual: Bool) {
         if failure == "signature" {
-            // macOS cleans old temporary files. Download the update again.
+            // macOS cleans old temporary files. Download the update again, but
+            // not after automatic updates were turned off.
             pipeline.discard(path)
             phase = .idle
-            return check(asked: false)
+            if manual || automatic { check(asked: false) }
+            return
         }
         if let failure { return refuse(release, path, failure) }
         // A send may have started during the check. Nothing can start after this
         // point, because the swap follows on the main thread.
-        guard allowed() else {
+        guard allowed(manual) else {
             phase = .ready(release, path)
-            return
+            return installWhenIdle()
         }
+        guard let new = actions.identity(path) else { return refuse(release, path, "unpack") }
+        // Someone may have put another copy in place since this one started.
+        guard holds(actions.installed, original) else { return refuse(release, path, "changed") }
         do { try actions.swap(path) } catch { return refuse(release, path, UpdateError.code(error)) }
+        guard holds(path, original) else {
+            // It arrived during the swap. Give it its place back.
+            if (try? actions.swap(path)) != nil, holds(path, new) { pipeline.discard(path) }
+            return phase = .blocked(release.version, "changed")
+        }
         onRestart(true)
         actions.launch { [self] started in
             if started {
-                pipeline.discard(path)
+                // Only the previous version is removed, never a copy put in its place.
+                if holds(path, original) { pipeline.discard(path) }
                 actions.quit()
                 return
             }
             rejected.insert(release.version)
             onRestart(false)
-            // Put the previous version back. It is still running. If that fails,
-            // `path` has its only copy.
+            // Put the previous version back. It is still running. Another copy
+            // put in place of the new one stays. If the swap fails, `path` has
+            // the only copy of the previous version.
+            guard holds(actions.installed, new) else { return phase = .blocked(release.version, "changed") }
             do { try actions.swap(path) } catch { return phase = .blocked(release.version, "launch") }
-            refuse(release, path, "launch")
+            if holds(path, new) { pipeline.discard(path) }
+            phase = .blocked(release.version, "launch")
         }
+    }
+
+    private func holds(_ path: String, _ bundle: BundleIdentity?) -> Bool {
+        bundle != nil && actions.identity(path) == bundle
     }
 
     private func refuse(_ release: Release, _ path: String, _ code: String) {
@@ -311,6 +367,7 @@ final class Updater: ObservableObject {
             if needed { return Notice(key: "update.none", version: nil, action: .check) }
             return asked ? Notice(key: "update.current", version: version) : nil
         case .ready(let release, _):
+            if queued == release.version { return Notice(key: "update.checking", version: nil, dismissible: false) }
             return Notice(key: automatic ? "update.readySoon" : "update.ready", version: release.version, action: .install)
         case .installing(let version):
             return Notice(key: "update.installing", version: version, dismissible: false)
@@ -320,6 +377,8 @@ final class Updater: ObservableObject {
                 return Notice(key: "update.error." + (code == "incomplete" ? code : "network"), version: nil,
                               warning: true, action: .check)
             }
+            // Quitting starts the copy that is in place now.
+            if code == "changed" { return Notice(key: "update.error.changed", version: version) }
             // Until the client or macOS changes, a manual download does not help.
             let waits = ["client_old", "client_new", "system"].contains(code)
             let page = Release(version: version, size: 0).page

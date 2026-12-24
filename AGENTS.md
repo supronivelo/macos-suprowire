@@ -75,8 +75,12 @@ Both apps were compared for 1.0.0. Change these points in both:
   A failure installs nothing.
 - The updater contacts only the hosts in `Release.allows` and builds every URL
   from the parsed version, never from GitHub's answer.
-- The updater replaces the app in one step, only while `AppState.idle` holds or
-  after a click on the button. The previous version stays until the new one runs.
+- The updater replaces the app in one step, only while automatic updates are on
+  and `AppState.idle` holds, or after a click on the button. The previous
+  version stays until the new one runs.
+- The updater replaces only the bundle it started from, and puts back or
+  removes only a bundle it recognizes by file, version and signature. It never
+  touches a copy that someone else put in place.
 - Installed apps depend on the format of a release: the tag `vX.Y.Z`,
   `SuproWire-X.Y.Z.zip` with `SuproWire.app`, `SHA256SUMS`, the team, the bundle
   identifier and the `SuproWire…` keys in `Info.plist`. Changing any of them
