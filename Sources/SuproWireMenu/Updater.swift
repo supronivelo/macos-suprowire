@@ -329,7 +329,9 @@ final class Updater: ObservableObject {
             // someone put on either side stays where it is. If the swap fails,
             // `path` has the only copy of the previous version.
             do {
-                guard try exchange(path, new, for: original) else { return phase = .blocked(release.version, "changed") }
+                guard try exchange(path, new, for: original, back: true) else {
+                    return phase = .blocked(release.version, "changed")
+                }
             } catch {
                 return phase = .blocked(release.version, "launch")
             }
@@ -340,16 +342,25 @@ final class Updater: ObservableObject {
 
     /// Exchanges the bundle at `path` with the installed one, but only while the
     /// installed path holds `outgoing` and `path` holds `incoming`. Afterwards
-    /// `path` has to hold `outgoing`. If another copy arrived at the installed
-    /// path just before the swap, it gets its place back. Removes nothing.
+    /// both sides are checked. A copy that arrived at the installed path just
+    /// before the swap gets its place back. When the previous version is put
+    /// `back`, a copy that replaced it just before the swap goes back to `path`.
+    /// Any other copy at the installed path stays. Every further swap is checked
+    /// the same way. Removes nothing.
     /// - Returns: Whether `incoming` is installed now and `outgoing` is at `path`.
     private func exchange(_ path: String, _ outgoing: BundleIdentity, for incoming: BundleIdentity,
-                          tries: Int = 3) throws -> Bool {
+                          back: Bool = false, tries: Int = 3) throws -> Bool {
         guard holds(actions.installed, outgoing), holds(path, incoming) else { return false }
         try actions.swap(path)
-        if holds(path, outgoing) { return true }
-        if tries > 1, let arrived = actions.identity(path) {
-            _ = try? exchange(path, incoming, for: arrived, tries: tries - 1)
+        let installed = actions.identity(actions.installed), moved = actions.identity(path)
+        if installed == incoming && moved == outgoing { return true }
+        guard tries > 1 else { return false }
+        if installed == incoming, let moved {
+            _ = try? exchange(path, incoming, for: moved, tries: tries - 1)
+        } else if back, moved == outgoing, let installed {
+            // The same files on the disk can also mean that the installed copy
+            // was replaced right after the swap. Then that copy waits at `path`.
+            _ = try? exchange(path, installed, for: outgoing, tries: tries - 1)
         }
         return false
     }
