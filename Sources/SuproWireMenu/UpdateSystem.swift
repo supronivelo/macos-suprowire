@@ -54,6 +54,32 @@ enum UpdateSystem {
         guard renamex_np(staged, installed, UInt32(RENAME_SWAP)) == 0 else { throw UpdateError("location") }
     }
 
+    /// Move the source to a fresh name in the private unpacking directory before
+    /// checking its identity. A replacement at the old name cannot participate
+    /// in the exchange. Never overwrite a file that has since taken that name.
+    /// The installed path changes only in the single atomic swap below.
+    static func checkedExchange(_ staged: String, _ installed: String,
+                                expected: BundleIdentity) throws -> Bool {
+        let root = URL(fileURLWithPath: staged).deletingLastPathComponent()
+        let slot = root.appendingPathComponent(UUID().uuidString + ".app").path
+        let exclusive = UInt32(RENAME_EXCL)
+        guard renamex_np(staged, slot, exclusive) == 0 else {
+            if errno == ENOENT || errno == EEXIST { return false }
+            throw UpdateError("location")
+        }
+        func restoreName() -> Bool { renamex_np(slot, staged, exclusive) == 0 }
+        guard identity(slot) == expected else {
+            _ = restoreName()
+            return false
+        }
+        do { try swap(slot, installed) }
+        catch {
+            guard restoreName() else { return false }
+            throw error
+        }
+        return restoreName()
+    }
+
     /// Nil if there is no folder at `path`. Reads the files every time.
     static func identity(_ path: String) -> BundleIdentity? {
         var info = stat()
@@ -104,7 +130,12 @@ enum UpdateSystem {
     static func discard(_ path: String) {
         let target = URL(fileURLWithPath: path).deletingLastPathComponent()
         guard target.lastPathComponent == unpacked else { return }
-        try? FileManager.default.removeItem(at: target.deletingLastPathComponent())
+        // A collision can leave another copy alongside this one. Remove only
+        // this bundle and directories that are now empty.
+        guard (path as NSString).lastPathComponent == "SuproWire.app" else { return }
+        try? FileManager.default.removeItem(atPath: path)
+        _ = rmdir(target.path)
+        _ = rmdir(target.deletingLastPathComponent().path)
     }
 
     private static func run(_ tool: String, _ arguments: [String], timeout: TimeInterval) -> Bool {

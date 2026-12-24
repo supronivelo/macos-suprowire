@@ -126,11 +126,12 @@ final class UpdaterTests: XCTestCase {
         let updater = Updater(version: AppVersion(1, 1, 0), pipeline: pipeline, actions: Updater.Actions(
             isRelease: { world.release }, isReplaceable: { world.replaceable },
             installed: World.installed, identity: { world.files[$0] },
-            swap: { [unowned self] path in
+            swap: { [unowned self] path, expected in
                 if let change = world.beforeSwap {
                     world.beforeSwap = nil
                     change()
                 }
+                guard world.files[path] == expected else { return false }
                 if self.swapFails { throw UpdateError("location") }
                 world.add("swap " + path)
                 world.exchange(path)
@@ -138,6 +139,7 @@ final class UpdaterTests: XCTestCase {
                     world.afterSwap = nil
                     change()
                 }
+                return true
             },
             launch: { [unowned self] done in world.add("launch"); self.pending = done },
             quit: { world.add("quit") }))
@@ -441,7 +443,8 @@ final class UpdaterTests: XCTestCase {
         XCTAssertNotNil(other)
         XCTAssertEqual(world.files[World.installed], installed)
         XCTAssertEqual(world.files["/staged/1.2.0"], other)
-        XCTAssertEqual(world.count("swap /staged/1.2.0"), 3)
+        // The changed backup was rejected before the second exchange.
+        XCTAssertEqual(world.count("swap /staged/1.2.0"), 1)
         XCTAssertFalse(world.log.contains { $0.hasPrefix("discard") })
         XCTAssertEqual(updater.phase, .blocked(AppVersion(1, 2, 0), "changed"))
     }
@@ -460,6 +463,49 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(world.count("swap /staged/1.2.0"), 1)
         XCTAssertFalse(world.log.contains { $0 == "launch" || $0.hasPrefix("discard") })
         XCTAssertEqual(updater.notice?.key, "update.error.changed")
+    }
+
+    func testACopyInstalledRightAfterRollbackStaysInstalled() {
+        let updater = updater()
+        updater.tick()
+        wait(until: { self.pending != nil })
+        var other: BundleIdentity?
+        world.afterSwap = { other = self.world.put("1.2.5") }
+        pending?(false)
+        XCTAssertNotNil(other)
+        XCTAssertEqual(world.files[World.installed], other)
+        XCTAssertEqual(world.count("swap /staged/1.2.0"), 2)
+        XCTAssertFalse(world.log.contains { $0.hasPrefix("discard") })
+        XCTAssertEqual(updater.phase, .blocked(AppVersion(1, 2, 0), "changed"))
+    }
+
+    func testAReplacedDownloadNeverBecomesTheInstalledApp() {
+        for duringCheck in [false, true] {
+            world = World()
+            let updater = updater()
+            idle = false
+            updater.tick()
+            wait(until: { updater.ready != nil })
+            let original = world.files[World.installed]
+            let path = "/staged/1.2.0"
+            var other: BundleIdentity?
+            if duringCheck {
+                world.hold("inspect")
+                updater.installNow()
+                wait(until: { self.world.arrived("inspect") })
+                other = world.put("1.2.5", at: path)
+                world.release("inspect")
+            } else {
+                world.beforeSwap = { other = self.world.put("1.2.5", at: path) }
+                updater.installNow()
+            }
+            wait(until: { updater.phase == .blocked(AppVersion(1, 2, 0), "changed") })
+            XCTAssertNotNil(other)
+            XCTAssertEqual(world.files[World.installed], original)
+            XCTAssertEqual(world.files[path], other)
+            XCTAssertNil(pending)
+            XCTAssertFalse(world.log.contains { $0.hasPrefix("swap") || $0.hasPrefix("discard") })
+        }
     }
 
     func testTheSwapThatGivesACopyItsPlaceBackChecksBothSides() {
@@ -770,6 +816,39 @@ final class UpdateSystemTests: XCTestCase {
     private func zip(_ folder: String) throws -> Data {
         XCTAssertEqual(run("/usr/bin/ditto", "-c", "-k", folder, root + "/test.zip"), 0)
         return try Data(contentsOf: URL(fileURLWithPath: root + "/test.zip"))
+    }
+
+    func testTheCheckedExchangeUsesOnlyTheExpectedCopy() throws {
+        let old = try installed()
+        let previous = try XCTUnwrap(UpdateSystem.identity(old.path))
+        let staged = root + "/new/SuproWire.app"
+        try app(staged, "1.2.0")
+        let download = try XCTUnwrap(UpdateSystem.identity(staged))
+        try FileManager.default.moveItem(atPath: staged, toPath: root + "/saved.app")
+        try app(staged, "1.2.0")
+        let other = try XCTUnwrap(UpdateSystem.identity(staged))
+        XCTAssertNotEqual(download, other)
+        XCTAssertFalse(try UpdateSystem.checkedExchange(staged, old.path, expected: download))
+        XCTAssertEqual(UpdateSystem.identity(old.path), previous)
+        XCTAssertEqual(UpdateSystem.identity(staged), other)
+        XCTAssertTrue(try UpdateSystem.checkedExchange(staged, old.path, expected: other))
+        XCTAssertEqual(UpdateSystem.identity(old.path), other)
+        XCTAssertEqual(UpdateSystem.identity(staged), previous)
+        XCTAssertTrue(try UpdateSystem.checkedExchange(staged, old.path, expected: previous))
+        XCTAssertEqual(UpdateSystem.identity(old.path), previous)
+        XCTAssertEqual(UpdateSystem.identity(staged), other)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root + "/new"), ["SuproWire.app"])
+    }
+
+    func testDiscardLeavesAnotherBundleInTheFolderAlone() throws {
+        let staged = root + "/unpacked/SuproWire.app"
+        let other = root + "/unpacked/Another.app"
+        try app(staged, "1.2.0")
+        try app(other, "1.2.1")
+        let identity = try XCTUnwrap(UpdateSystem.identity(other))
+        UpdateSystem.discard(staged)
+        XCTAssertNil(UpdateSystem.identity(staged))
+        XCTAssertEqual(UpdateSystem.identity(other), identity)
     }
 
     func testTheBundlesAreExchangedAndThePreviousOneIsRemoved() throws {

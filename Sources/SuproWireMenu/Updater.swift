@@ -40,7 +40,8 @@ final class Updater: ObservableObject {
         var installed: String
         /// Which bundle is at a path now, nil if none.
         var identity: @Sendable (_ path: String) -> BundleIdentity?
-        var swap: (_ staged: String) throws -> Void
+        /// Returns false on an identity or staging conflict.
+        var swap: (_ staged: String, _ expected: BundleIdentity) throws -> Bool
         var launch: (_ done: @escaping @MainActor (Bool) -> Void) -> Void
         var quit: () -> Void
     }
@@ -117,7 +118,7 @@ final class Updater: ObservableObject {
                 isReplaceable: { app.isReplaceable },
                 installed: app.path,
                 identity: { UpdateSystem.identity($0) },
-                swap: { try UpdateSystem.swap($0, app.path) },
+                swap: { try UpdateSystem.checkedExchange($0, app.path, expected: $1) },
                 launch: { UpdateSystem.launch(app.path, $0) },
                 quit: { NSApp.terminate(nil) }))
     }
@@ -275,7 +276,7 @@ final class Updater: ObservableObject {
             return
         }
         phase = .installing(release.version)
-        let pipeline = self.pipeline
+        let pipeline = self.pipeline, staged = actions.identity(path)
         Task.detached {
             // The client may have changed since the download.
             let failure: String?
@@ -285,11 +286,17 @@ final class Updater: ObservableObject {
             } catch {
                 failure = UpdateError.code(error)
             }
-            await MainActor.run { self.replace(release, path, failure: failure, manual: manual) }
+            await MainActor.run { self.replace(release, path, staged: staged, failure: failure, manual: manual) }
         }
     }
 
-    private func replace(_ release: Release, _ path: String, failure: String?, manual: Bool) {
+    private func replace(_ release: Release, _ path: String, staged: BundleIdentity?,
+                         failure: String?, manual: Bool) {
+        // Verification and the client check ran off the main thread. Their
+        // result belongs to that copy, including when verification failed.
+        if let current = actions.identity(path), current != staged {
+            return phase = .blocked(release.version, "changed")
+        }
         if failure == "signature" {
             // macOS cleans old temporary files. Download the update again, but
             // not after automatic updates were turned off.
@@ -305,11 +312,12 @@ final class Updater: ObservableObject {
             phase = .ready(release, path)
             return installWhenIdle()
         }
-        guard let original, let new = actions.identity(path) else { return refuse(release, path, "unpack") }
+        guard let original, let new = staged else { return refuse(release, path, "unpack") }
         // Someone may have put another copy in place since this one started. It stays.
         let installed: Bool
         do { installed = try exchange(path, original, for: new) } catch {
-            return refuse(release, path, UpdateError.code(error))
+            if holds(path, new) { pipeline.discard(path) }
+            return phase = .blocked(release.version, UpdateError.code(error))
         }
         guard installed else {
             if holds(path, new) { pipeline.discard(path) }
@@ -329,7 +337,7 @@ final class Updater: ObservableObject {
             // someone put on either side stays where it is. If the swap fails,
             // `path` has the only copy of the previous version.
             do {
-                guard try exchange(path, new, for: original, back: true) else {
+                guard try exchange(path, new, for: original) else {
                     return phase = .blocked(release.version, "changed")
                 }
             } catch {
@@ -343,24 +351,18 @@ final class Updater: ObservableObject {
     /// Exchanges the bundle at `path` with the installed one, but only while the
     /// installed path holds `outgoing` and `path` holds `incoming`. Afterwards
     /// both sides are checked. A copy that arrived at the installed path just
-    /// before the swap gets its place back. When the previous version is put
-    /// `back`, a copy that replaced it just before the swap goes back to `path`.
-    /// Any other copy at the installed path stays. Every further swap is checked
-    /// the same way. Removes nothing.
+    /// before the swap gets its place back. If another copy is found at
+    /// the installed path after the swap, leave it there and stop.
     /// - Returns: Whether `incoming` is installed now and `outgoing` is at `path`.
     private func exchange(_ path: String, _ outgoing: BundleIdentity, for incoming: BundleIdentity,
-                          back: Bool = false, tries: Int = 3) throws -> Bool {
+                          tries: Int = 3) throws -> Bool {
         guard holds(actions.installed, outgoing), holds(path, incoming) else { return false }
-        try actions.swap(path)
+        guard try actions.swap(path, incoming) else { return false }
         let installed = actions.identity(actions.installed), moved = actions.identity(path)
         if installed == incoming && moved == outgoing { return true }
         guard tries > 1 else { return false }
         if installed == incoming, let moved {
             _ = try? exchange(path, incoming, for: moved, tries: tries - 1)
-        } else if back, moved == outgoing, let installed {
-            // The same files on the disk can also mean that the installed copy
-            // was replaced right after the swap. Then that copy waits at `path`.
-            _ = try? exchange(path, installed, for: outgoing, tries: tries - 1)
         }
         return false
     }
