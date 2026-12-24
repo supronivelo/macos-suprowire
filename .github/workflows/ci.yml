@@ -12,10 +12,12 @@ env:
   # The SuproWire client release used by the integration job.
   SUPROWIRE_VERSION: 3.0.5
 
+# Exercise Apple silicon on pull requests and Intel on main. Both build the
+# universal app, and a shortage of arm64 runners need not block a release.
 jobs:
   macos:
     name: macOS build, test and bundle
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'push' && 'macos-15-intel' || 'macos-15' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
@@ -45,21 +47,26 @@ jobs:
 
   integration:
     name: Integration with the SuproWire client
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'push' && 'macos-15-intel' || 'macos-15' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download the client
         run: |
           set -euo pipefail
           base="https://github.com/supronivelo/suprowire/releases/download/v${SUPROWIRE_VERSION}"
-          archive="suprowire-${SUPROWIRE_VERSION}-aarch64-macos.tar.gz"
+          case "$RUNNER_ARCH" in
+            ARM64) arch=aarch64 ;;
+            X64) arch=x86_64 ;;
+            *) echo "Unsupported macOS architecture $RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          archive="suprowire-${SUPROWIRE_VERSION}-$arch-macos.tar.gz"
           mkdir -p "$RUNNER_TEMP/suprowire"
           cd "$RUNNER_TEMP/suprowire"
           curl -fsSLO "$base/$archive"
           curl -fsSLO "$base/SHA256SUMS"
           grep " $archive\$" SHA256SUMS | shasum -a 256 -c -
           tar -xzf "$archive"
-          echo "SUPROWIRE_BIN_DIR=$RUNNER_TEMP/suprowire/suprowire-${SUPROWIRE_VERSION}-aarch64-macos/bin" >> "$GITHUB_ENV"
+          echo "SUPROWIRE_BIN_DIR=$RUNNER_TEMP/suprowire/${archive%.tar.gz}/bin" >> "$GITHUB_ENV"
       - name: Integration tests
         run: |
           set -o pipefail
