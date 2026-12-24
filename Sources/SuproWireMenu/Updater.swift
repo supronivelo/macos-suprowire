@@ -305,13 +305,14 @@ final class Updater: ObservableObject {
             phase = .ready(release, path)
             return installWhenIdle()
         }
-        guard let new = actions.identity(path) else { return refuse(release, path, "unpack") }
-        // Someone may have put another copy in place since this one started.
-        guard holds(actions.installed, original) else { return refuse(release, path, "changed") }
-        do { try actions.swap(path) } catch { return refuse(release, path, UpdateError.code(error)) }
-        guard holds(path, original) else {
-            // It arrived during the swap. Give it its place back.
-            if (try? actions.swap(path)) != nil, holds(path, new) { pipeline.discard(path) }
+        guard let original, let new = actions.identity(path) else { return refuse(release, path, "unpack") }
+        // Someone may have put another copy in place since this one started. It stays.
+        let installed: Bool
+        do { installed = try exchange(path, original, for: new) } catch {
+            return refuse(release, path, UpdateError.code(error))
+        }
+        guard installed else {
+            if holds(path, new) { pipeline.discard(path) }
             return phase = .blocked(release.version, "changed")
         }
         onRestart(true)
@@ -324,14 +325,33 @@ final class Updater: ObservableObject {
             }
             rejected.insert(release.version)
             onRestart(false)
-            // Put the previous version back. It is still running. Another copy
-            // put in place of the new one stays. If the swap fails, `path` has
-            // the only copy of the previous version.
-            guard holds(actions.installed, new) else { return phase = .blocked(release.version, "changed") }
-            do { try actions.swap(path) } catch { return phase = .blocked(release.version, "launch") }
+            // Put the previous version back. It is still running. A copy that
+            // someone put on either side stays where it is. If the swap fails,
+            // `path` has the only copy of the previous version.
+            do {
+                guard try exchange(path, new, for: original) else { return phase = .blocked(release.version, "changed") }
+            } catch {
+                return phase = .blocked(release.version, "launch")
+            }
             if holds(path, new) { pipeline.discard(path) }
             phase = .blocked(release.version, "launch")
         }
+    }
+
+    /// Exchanges the bundle at `path` with the installed one, but only while the
+    /// installed path holds `outgoing` and `path` holds `incoming`. Afterwards
+    /// `path` has to hold `outgoing`. If another copy arrived at the installed
+    /// path just before the swap, it gets its place back. Removes nothing.
+    /// - Returns: Whether `incoming` is installed now and `outgoing` is at `path`.
+    private func exchange(_ path: String, _ outgoing: BundleIdentity, for incoming: BundleIdentity,
+                          tries: Int = 3) throws -> Bool {
+        guard holds(actions.installed, outgoing), holds(path, incoming) else { return false }
+        try actions.swap(path)
+        if holds(path, outgoing) { return true }
+        if tries > 1, let arrived = actions.identity(path) {
+            _ = try? exchange(path, incoming, for: arrived, tries: tries - 1)
+        }
+        return false
     }
 
     private func holds(_ path: String, _ bundle: BundleIdentity?) -> Bool {

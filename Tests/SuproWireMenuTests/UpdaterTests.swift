@@ -52,8 +52,9 @@ final class UpdaterTests: XCTestCase {
             locked { (_files[staged], _files[World.installed]) = (_files[World.installed], _files[staged]) }
         }
         func remove(_ path: String) { locked { _files[path] = nil } }
-        /// Runs right before the next swap.
+        /// Runs right before or after the next swap.
         var beforeSwap: (() -> Void)?
+        var afterSwap: (() -> Void)?
 
         /// Stops at `name` until `release`.
         func hold(_ name: String) { locked { _held.insert(name); _arrived.remove(name) } }
@@ -133,6 +134,10 @@ final class UpdaterTests: XCTestCase {
                 if self.swapFails { throw UpdateError("location") }
                 world.add("swap " + path)
                 world.exchange(path)
+                if let change = world.afterSwap {
+                    world.afterSwap = nil
+                    change()
+                }
             },
             launch: { [unowned self] done in world.add("launch"); self.pending = done },
             quit: { world.add("quit") }))
@@ -384,6 +389,76 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(world.files[World.installed], other)
         XCTAssertEqual(world.files["/staged/1.2.0"], previous)
         XCTAssertEqual(updater.phase, .blocked(AppVersion(1, 2, 0), "changed"))
+    }
+
+    func testACopyPutInPlaceDuringTheRollbackKeepsItsPlace() {
+        let updater = updater()
+        updater.tick()
+        wait(until: { self.pending != nil })
+        let previous = world.files["/staged/1.2.0"]
+        var other: BundleIdentity?
+        world.beforeSwap = { other = self.world.put("1.2.5") }
+        pending?(false)
+        XCTAssertNotNil(other)
+        XCTAssertEqual(world.files[World.installed], other)
+        XCTAssertEqual(world.files["/staged/1.2.0"], previous)
+        XCTAssertEqual(world.count("swap /staged/1.2.0"), 3)
+        XCTAssertFalse(world.log.contains { $0.hasPrefix("discard") })
+        XCTAssertEqual(updater.phase, .blocked(AppVersion(1, 2, 0), "changed"))
+    }
+
+    func testAReplacedBackupIsNeitherPutBackNorRemoved() {
+        for started in [false, true] {
+            world = World()
+            pending = nil
+            let updater = updater()
+            updater.tick()
+            wait(until: { self.pending != nil })
+            let installed = world.files[World.installed]
+            let other = world.put("1.2.5", at: "/staged/1.2.0")
+            pending?(started)
+            XCTAssertEqual(world.files[World.installed], installed)
+            XCTAssertEqual(world.files["/staged/1.2.0"], other)
+            XCTAssertEqual(world.count("swap /staged/1.2.0"), 1)
+            XCTAssertFalse(world.log.contains { $0.hasPrefix("discard") })
+            if started {
+                XCTAssertEqual(world.log.last, "quit")
+            } else {
+                XCTAssertEqual(updater.phase, .blocked(AppVersion(1, 2, 0), "changed"))
+            }
+        }
+    }
+
+    func testTheSwapThatGivesACopyItsPlaceBackChecksBothSides() {
+        // The new version is replaced right after the first swap: nothing is
+        // swapped back, and the copy at the installed path stays.
+        var updater = self.updater()
+        var first: BundleIdentity?, second: BundleIdentity?
+        world.beforeSwap = { first = self.world.put("1.2.5") }
+        world.afterSwap = { second = self.world.put("1.2.6") }
+        updater.tick()
+        wait(until: { updater.phase == .blocked(AppVersion(1, 2, 0), "changed") })
+        XCTAssertEqual(world.files[World.installed], second)
+        XCTAssertEqual(world.files["/staged/1.2.0"], first)
+        XCTAssertEqual(world.count("swap /staged/1.2.0"), 1)
+        XCTAssertFalse(world.log.contains { $0.hasPrefix("discard") })
+        XCTAssertNil(pending)
+
+        // Another copy arrives during the swap that gives the first one its
+        // place back. The last one stays installed.
+        world = World()
+        updater = self.updater()
+        world.beforeSwap = {
+            first = self.world.put("1.2.5")
+            self.world.beforeSwap = { second = self.world.put("1.2.6") }
+        }
+        updater.tick()
+        wait(until: { updater.phase == .blocked(AppVersion(1, 2, 0), "changed") })
+        XCTAssertEqual(world.files[World.installed], second)
+        XCTAssertEqual(world.files["/staged/1.2.0"], first)
+        XCTAssertEqual(world.count("swap /staged/1.2.0"), 3)
+        XCTAssertFalse(world.log.contains { $0.hasPrefix("discard") })
+        XCTAssertNil(pending)
     }
 
     // MARK: Turning it off

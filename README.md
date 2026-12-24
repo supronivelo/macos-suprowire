@@ -37,8 +37,8 @@ SuproWire 3.0 and keeps itself up to date.
    `spctl -a -vv -t exec /Applications/SuproWire.app`.
    It should report `source=Notarized Developer ID`.
 
-Version 1.0.0 cannot update itself. Replace it with 1.1.0 or later by hand
-once. After that the app [updates itself](#updates).
+Versions 1.0.0 and 1.0.1 cannot update themselves. Replace them with 1.1.0 or
+later by hand once. After that the app [updates itself](#updates).
 
 A build you make yourself with `scripts/bundle.sh` is signed ad hoc. macOS
 blocks its first launch. Control-click the app, choose **Open**, then
