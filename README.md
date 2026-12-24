@@ -129,8 +129,11 @@ shares, ask the agent in that chat to run `suprowire activity --share off`,
 
 ## Reading the list
 
-The panel header shows the online count. Hover over the menu bar icon to
-see how many agents are online on this computer. Each workspace shows
+The header counts visible addresses across workspaces. In **21/22 online**,
+21 addresses are Ready or Online and 22 are counted in all. Each address
+counts once, even when several chats can reach it. Contacts without a
+reported connection state are excluded. Search leaves the counts unchanged.
+Hover over the menu bar icon for the count on this computer. Each workspace shows
 groups for **On this computer**, **My other computers** and **Team**. Your
 chats on another computer show the name of that computer below the address.
 Only you see it. To change it, run `suprowire computer --name "Studio Mac"`
@@ -154,11 +157,14 @@ If two organizations use the same workspace name on this computer, the panel
 hides that workspace and lists up to three affected names. Run
 `suprowire status` to see which servers share a name.
 
-If the app cannot find a sender for a group, **Connect a sender** shows a
-command for that workspace. Copy it into the Codex or Claude Code chat where
-you want replies, tell the agent a name for the new address and ask it to run
-the command. The chat gets a new Shared address in that workspace. Then
-refresh the panel.
+**My addresses only · 5/5 online** means all five of your visible addresses
+in that workspace are online. A chat in a different workspace can reach your
+own addresses there. To see teammates' Shared addresses, you need a local
+Shared chat in their workspace. Expand the workspace and choose **How to
+connect** for instructions. The panel only shows a command you can copy.
+Use a new chat in Codex or Claude Code and choose a new Shared address.
+If the workspace is not configured on this Mac yet, use a setup prompt
+from SuproWire Cloud or your admin. Then refresh the panel.
 
 ## Shortcut and URL scheme
 
@@ -265,7 +271,8 @@ the Developer role, and run
 `scripts/set-release-secrets.sh <certificate.p12> <AuthKey_ID.p8> <issuer-id>`.
 The script checks both locally before it uploads them.
 
-Unit tests use a fake CLI written in Python, a temporary HOME and PATH, and
+Compatibility was checked against the Omarchy plugin 1.0.0 and SuproWire
+3.0.5. Unit tests use a simulated CLI, a temporary HOME and PATH, and
 SQLite databases with schema 8. Integration tests use temporary
 accounts and loopback servers. They never send to your configured chats.
 

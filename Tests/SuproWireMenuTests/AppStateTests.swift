@@ -73,6 +73,67 @@ final class AppStateTests: XCTestCase {
         state.close()
     }
 
+    // Wire runs these hooks on its directory workers.
+    private nonisolated static func mockRemoteWorkspace(_ wire: Wire, root: String, visibility: String = "shared") {
+        let main = Binding(agent: "alice/sw/mac", host: "codex", namespace: "sw", agentID: 1, namespaceID: 1,
+                           profile: root + "/fake", generation: UUID().uuidString, pin: String(repeating: "a", count: 64))
+        let row = StatusRow(agent: main.agent, client: main.host, state: "ready", local: true, sender: true,
+                            pin: main.pin, visibility: visibility)
+        let origins = Origins(values: [.text("sw"): .text("https://one.test")])
+        wire.snapshotHook = { _ in (StatusSummary(agents: [row]), [main.agent: main], origins, [:]) }
+        wire.contactsHook = { _, _ in
+            Contacts((1...16).map { ("alice/sw/user\($0)", $0 == 16 ? "offline" : "online") })
+        }
+        wire.remoteContactsHook = { _, _ in
+            (Contacts((1...4).map { ("alice/vv/chat\($0)", "online") } + [("alice/vv/mac", "online")]), false, 0)
+        }
+    }
+
+    func testRemoteWorkspaceExplainsCountsAndKeepsReturnOnARecipient() throws {
+        try install("3.0.5")
+        let environment = SuproWireKit.Environment(
+            variables: ["HOME": root, "PATH": root, "SUPROWIRE_STATE_DIR": root + "/state"],
+            preferencesDirectory: root + "/preferences", temporaryDirectory: root)
+        let wire = Wire(environment: environment)
+        Self.mockRemoteWorkspace(wire, root: root)
+        let state = AppState(wire: wire, strings: Strings(language: "cs"))
+        state.open()
+        defer { state.close() }
+        wait(10) { state.loaded && !state.statusRunning }
+        XCTAssertEqual(state.problem, "")
+        XCTAssertEqual(state.ratio, "21/22")
+        let vv = try XCTUnwrap(state.book.groups.first { $0.ns == "vv" })
+        XCTAssertEqual(state.workspaceCount("vv", vv.online, vv.total), "Jen moje adresy · 5/5 online")
+        XCTAssertEqual(state.workspaceCount("sw", 16, 17), "16/17 online")
+        state.query = "bob/vv/code"
+        XCTAssertTrue(state.listing.isEmpty)
+        state.pick()
+        XCTAssertFalse(state.composing)
+        state.query = "vv"
+        state.pick()
+        XCTAssertEqual(state.recipient, "alice/vv/chat1")
+        XCTAssertEqual(state.sources, ["alice/sw/mac"])
+        state.back()
+        wait(10) { !state.statusRunning }
+        let guide = try XCTUnwrap(state.listing.first { if case .connect("vv") = $0 { return true }; return false })
+        state.activate(guide)
+        XCTAssertEqual(state.pairing, "vv")
+        XCTAssertFalse(state.canSend)
+        XCTAssertFalse(commands().contains { $0.hasPrefix("connect") || $0.hasPrefix("send") })
+
+        state.back()
+        wait(10) { !state.statusRunning }
+        Self.mockRemoteWorkspace(wire, root: root, visibility: "private")
+        state.refreshDirectory()
+        wait(10) { !state.statusRunning }
+        state.query = "mac"
+        // The local Mac cannot send to itself. Setup comes before the other Mac.
+        if case .connect("sw") = state.listing.first(where: \.selectable) {} else { XCTFail() }
+        state.pick()
+        XCTAssertEqual(state.recipient, "alice/vv/mac")
+        XCTAssertEqual(state.sources, ["alice/sw/mac"])
+    }
+
     func testTheTooltipShowsTheVisibilityAndTheAdvice() {
         let closed = StatusRow(agent: "bob/crm/docs", client: "claude", state: "online", nextStep: "Reopen this chat.",
                                project: "crm", local: true, visibility: "shared")

@@ -17,7 +17,7 @@ Port changes from it; do not redesign them here.
 | `Tests/SuproWireKitTests/*` | `tests/test_wire.py`, `tests/model.mjs`, `tests/test_preferences.py`, `tests/integration.py` |
 | `Tests/SuproWireMenuTests/*` | none, checks `AppState.swift` with a simulated CLI (macOS only) |
 
-Current base: plugin **1.0.0** (`428095c`), SuproWire client **3.0.0**.
+Current base: plugin **1.0.0** (`8cfa6cf`), SuproWire client **3.0.5**.
 
 Both apps were compared for 1.0.0. Change these points in both:
 
@@ -101,6 +101,9 @@ For every plugin or client release:
 
 ## Differences from the plugin
 
+- The Mac panel explains the online count. It labels workspaces with only
+  the owner's addresses and offers setup help when there is no eligible
+  local Shared sender. The hint never adds a contact or a route.
 - Message length is counted in UTF-16 code units, as the plugin's
   JavaScript does, and checked again in the Kit.
 - The client keeps the pairing database in WAL mode. The SQLite of macOS

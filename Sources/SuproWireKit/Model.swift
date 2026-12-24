@@ -65,6 +65,14 @@ public final class Group: @unchecked Sendable {
     public internal(set) var online = 0
     public internal(set) var total = 0
 
+    /// A remote route reaches the owner's addresses only. Never infer that
+    /// a sender is private from missing visibility or an empty contact list.
+    public var needsSharedChat: Bool {
+        !people.contains { entry in
+            entry.kind == "team" || (entry.row.visibility != "private" && !Model.senderKey(entry.row).isEmpty)
+        }
+    }
+
     init(ns: String) { self.ns = ns }
 }
 
@@ -453,7 +461,8 @@ public enum Model {
                 result.append(.section(section: section, ns: ns, foldKey: foldKey, total: people.count, collapsed: hidden))
                 if !hidden { result += people.map(ListingItem.person) }
             }
-            if needsSender { result.append(.connect(ns: ns)) }
+            // Keep reachable addresses ahead of setup for Return in the search field.
+            if group.needsSharedChat { result.append(.connect(ns: ns)) }
         }
         return result
     }
