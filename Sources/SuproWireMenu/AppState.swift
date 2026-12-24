@@ -165,6 +165,11 @@ final class AppState: ObservableObject {
         strings.number(online) + "/" + strings.number(total)
     }
 
+    func workspaceCount(_ ns: String, _ online: Int, _ total: Int) -> String {
+        let ownOnly = book.groups.first { $0.ns == ns }?.needsSharedChat == true
+        return strings.t(ownOnly ? "count.own" : "count.online", formatRatio(online, total))
+    }
+
     var tooltip: String {
         if outdated { return "SuproWire\n" + strings.t("error.update_required") }
         let ready = loaded && problem.isEmpty
@@ -392,7 +397,7 @@ final class AppState: ObservableObject {
     }
 
     func pick() {
-        if currentIndex.map({ !listing[$0].selectable }) ?? true { move(1) }
+        if currentIndex.map({ !listing.indices.contains($0) || !listing[$0].selectable }) ?? true { highlightMatch() }
         guard let index = currentIndex, listing.indices.contains(index), listing[index].selectable else { return }
         activate(listing[index])
     }
@@ -406,7 +411,9 @@ final class AppState: ObservableObject {
     }
 
     private func highlightMatch() {
-        if currentIndex.map({ !listing[$0].selectable }) ?? true { move(1) }
+        // A setup link in an earlier workspace must not take Return away from a recipient.
+        currentIndex = listing.firstIndex { $0.selectable && $0.agent != nil }
+            ?? listing.firstIndex { $0.selectable }
     }
 
     // MARK: Questions

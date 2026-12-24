@@ -490,14 +490,67 @@ final class ModelTests: XCTestCase {
             case .person(let entry): return entry.ns == "lab"
             }
         }
-        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows.count, 4)
         if case .namespace(_, let online, let total, _) = rows[0] { XCTAssertEqual([online, total], [1, 1]) } else { XCTFail() }
         if case .section(let section, _, _, _, _) = rows[1] { XCTAssertEqual(section, "other") } else { XCTFail() }
         XCTAssertEqual(rows[2].agent, target)
+        if case .connect("lab") = rows[3] {} else { XCTFail() }
         XCTAssertEqual(addresses(Model.listing(book.groups, target, ["lab": true])), [target])
         let offline = Model.directory([code], [:], [target: "offline"], routes([ref(code): [target]]))
-        XCTAssertEqual(Model.listing(offline.groups, "", [:]).last?.agent, target)
+        XCTAssertEqual(addresses(Model.listing(offline.groups, "", [:])).last, target)
         XCTAssertNil(Model.directory(agents, [:], [target: "online"]).entries[target])
+    }
+
+    func testRemoteWorkspaceCountsOnlyOwnAddressesUntilTeamContactsAreVerified() throws {
+        let own = (1...5).map { "alice/lab/chat\($0)" }
+        let teammate = "bob/lab/code"
+        let remote = routes([ref(code): own + [teammate], ref(qa): own])
+        let presence = Dictionary(uniqueKeysWithValues: (own + [teammate]).map { ($0, "online") })
+        let book = Model.directory([code, qa], [:], presence, remote)
+        let lab = try XCTUnwrap(book.groups.first { $0.ns == "lab" })
+        XCTAssertTrue(lab.needsSharedChat)
+        XCTAssertTrue(lab.reachable)
+        XCTAssertEqual([lab.online, lab.total], [5, 5])
+        XCTAssertEqual(book.choices, own)
+        XCTAssertNil(book.entries[teammate])
+        XCTAssertEqual(book.entries[own[0]]?.sources, [code.agent, qa.agent])
+        func setup(_ rows: [ListingItem]) -> [String] {
+            rows.compactMap { if case .connect(let ns) = $0 { return ns }; return nil }
+        }
+        XCTAssertEqual(setup(Model.listing(book.groups, "", [:])), ["lab"])
+        XCTAssertTrue(setup(Model.listing(book.groups, "", ["lab": true])).isEmpty)
+        let filtered = Model.listing(book.groups, own[0], ["lab": true])
+        XCTAssertEqual(filtered.first(where: \.selectable)?.agent, own[0])
+
+        var sender = local(own[0])
+        sender.visibility = "shared"
+        let direct = routes([ref(sender): Array(own.dropFirst()) + [teammate]])
+        let connected = Model.directory([code, sender], direct, presence, remote)
+        let full = try XCTUnwrap(connected.groups.first { $0.ns == "lab" })
+        XCTAssertFalse(full.needsSharedChat)
+        XCTAssertEqual([full.online, full.total], [6, 6])
+        XCTAssertEqual(connected.entries[teammate]?.kind, "team")
+        XCTAssertEqual(connected.entries[teammate]?.sources, [sender.agent])
+        XCTAssertTrue(setup(Model.listing(connected.groups, "", [:])).isEmpty)
+    }
+
+    func testTeamSetupUsesEligibleSendersNotSearchResultsOrPresence() throws {
+        var sender = code
+        sender.visibility = "private"
+        let own = Model.directory([sender], routes([ref(sender): [qa.agent]]), [qa.agent: "online"])
+        XCTAssertTrue(try XCTUnwrap(own.groups.first).needsSharedChat)
+        XCTAssertEqual(own.choices, [qa.agent])
+        for visibility in ["shared", nil] {
+            var other = qa
+            other.visibility = visibility
+            let empty = Model.directory([sender, other], [:])
+            XCTAssertFalse(try XCTUnwrap(empty.groups.first).needsSharedChat)
+            XCTAssertFalse(Model.listing(empty.groups, sender.agent, [:]).contains(where: \.selectable))
+        }
+        // A missing or malformed pin cannot make a row eligible.
+        sender.visibility = "shared"
+        sender.pin = ""
+        XCTAssertTrue(try XCTUnwrap(Model.directory([sender]).groups.first).needsSharedChat)
     }
 
     func testOnlyExplicitRemoteContactsForTheSameOwnerAndExactSourcePinCanCrossWorkspaces() {

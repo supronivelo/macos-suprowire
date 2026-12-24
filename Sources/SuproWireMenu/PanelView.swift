@@ -153,11 +153,16 @@ private struct Header: View {
                     Text(verbatim: t.t(state.pairing.isEmpty ? "sendTo" : "connect"))
                         .font(.caption)
                         .foregroundStyle(Theme.muted)
+                } else if state.loaded && state.problem.isEmpty {
+                    Text(verbatim: t.t("count.visible")).font(.caption).foregroundStyle(Theme.muted)
                 }
             }
             Spacer(minLength: 0)
             if state.overview && state.loaded && state.problem.isEmpty {
-                Text(verbatim: state.ratio).foregroundStyle(Theme.muted)
+                Text(verbatim: t.t("count.online", state.ratio))
+                    .foregroundStyle(Theme.muted)
+                    .help(t.t("count.help"))
+                    .accessibilityHint(Text(verbatim: t.t("count.help")))
             }
             ActionButton(title: "⋯", help: t.t("menu.settings")) { showMenu(anchor) }
                 .background(AnchorView(view: $anchor))
@@ -388,6 +393,16 @@ private struct DirectoryView: View {
 
             if !query.isEmpty && state.listing.isEmpty && !state.loading {
                 Text(verbatim: t.t("noMatches")).foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
+                let address = query.lowercased()
+                if Address.valid(address), address.split(separator: "/").count == 3 {
+                    if let group = state.book.groups.first(where: { $0.ns == Address.namespace(address) && $0.needsSharedChat }) {
+                        ListingCell(state: state, item: .connect(ns: group.ns), highlighted: false, filtering: true)
+                    }
+                } else if state.book.groups.contains(where: { $0.needsSharedChat }) {
+                    Text(verbatim: t.t("team.searchHint"))
+                        .font(.caption).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if !state.listing.isEmpty {
                 ScrollViewReader { proxy in
@@ -419,7 +434,7 @@ private struct DirectoryView: View {
             switch item {
             case .namespace: return total + 35
             case .section: return total + 31
-            case .connect: return total + 32
+            case .connect: return total + 46
             case .person(let entry):
                 let row = Model.withActivity(entry.row, state.activityByPin, state.remoteUntil, state.activityClock)
                 let step = Model.listedStep(row)
@@ -441,13 +456,24 @@ private struct ListingCell: View {
         switch item {
         case .namespace(let ns, let online, let total, let collapsed):
             HeadingRow(state: state, item: item, section: "", label: ns.uppercased(),
-                       count: state.formatRatio(online, total), collapsed: collapsed, filtering: filtering)
+                       count: state.workspaceCount(ns, online, total), collapsed: collapsed, filtering: filtering)
         case .section(let section, _, _, _, let collapsed):
             HeadingRow(state: state, item: item, section: section, label: state.labels[section] ?? section,
                        count: nil, collapsed: collapsed, filtering: filtering)
         case .connect(let ns):
-            ActionButton(title: state.strings.t("connect"), icon: "+", color: Theme.wireBlue, leading: true,
-                         highlighted: highlighted) { state.showPairing(ns) }
+            HStack(spacing: 8) {
+                Text(verbatim: state.strings.t("team.needsChat", ns))
+                    .font(.caption).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                ActionButton(title: state.strings.t("team.how"), color: Theme.wireBlue,
+                             help: state.strings.t("setupIntro", ns), highlighted: highlighted) {
+                    state.showPairing(ns)
+                }
+                .fixedSize()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
         case .person(let entry):
             AgentRowView(state: state, entry: entry, highlighted: highlighted)
         }
@@ -483,6 +509,8 @@ private struct HeadingRow: View {
             }
             if let count {
                 Text(verbatim: count).font(.caption).foregroundStyle(Theme.muted)
+                    .fixedSize()
+                    .help(state.strings.t("count.help"))
             }
             if !section.isEmpty && !filtering {
                 Text(verbatim: arrow).font(.caption).foregroundStyle(Theme.muted)
@@ -496,7 +524,7 @@ private struct HeadingRow: View {
         .onHover { hovering = $0 }
         .onTapGesture { state.fold(item) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityLabel(Text(verbatim: [label, count].compactMap { $0 }.joined(separator: ", ")))
         .accessibilityAddTraits(.isButton)
         .accessibilityValue(Text(verbatim: collapsed ? "collapsed" : "expanded"))
         .accessibilityAction { state.fold(item) }
